@@ -2036,23 +2036,33 @@
      being edited so nothing typed is lost. */
   const tagsOf = html => ['app.js', 'styles.css'].map(f => (html.match(new RegExp(f.replace('.', '\\.') + '\\?v=([\\w.-]+)')) || [])[1] || '').join('|');
   const runningTags = tagsOf(document.documentElement.outerHTML);
-  let updateReady = false;
+  let updateReady = false, lastCheck = 0;
   async function checkForUpdate() {
-    if (document.hidden || updateReady) return;
+    if (document.hidden || updateReady || Date.now() - lastCheck < 2000) return;
+    lastCheck = Date.now();
     try {
       const res = await fetch('index.html?_=' + Date.now(), { cache: 'no-store' });
       if (!res.ok) return;
       const tags = tagsOf(await res.text());
-      if (tags !== '|' && tags !== runningTags) { updateReady = true; applyUpdate(); }
+      if (tags !== '|' && tags !== runningTags) { updateReady = true; applyUpdate(tags); }
     } catch (_) { /* offline: try again next time */ }
   }
-  function applyUpdate() {
-    if (draft) { setTimeout(applyUpdate, 3000); return; }   // task drawer open: wait until it closes
+  function applyUpdate(tags) {
+    if (draft) { setTimeout(() => applyUpdate(tags), 3000); return; }   // task drawer open: wait until it closes
+    // Loop guard: if we already tried to jump to this exact version and still got the old files, stop.
+    const key = 'taskBoard.updateTried';
+    try { if (sessionStorage.getItem(key) === tags) return; sessionStorage.setItem(key, tags); } catch (_) {}
     toast('Updating…', { duration: 1500 });
-    setTimeout(() => location.reload(), 400);
+    // location.reload() on an iOS home-screen app can be served from the HTTP cache (GitHub Pages
+    // sends max-age=600), bringing back the old index.html. Navigating to a never-seen URL forces
+    // a fresh fetch of the page, which then pulls the new ?v= tagged app.js / styles.css.
+    const v = tags.split('|')[0].replace(/[^\w.-]/g, '') || Date.now();
+    setTimeout(() => location.replace(location.pathname + '?v=' + v + location.hash), 400);
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
-  window.addEventListener('pageshow', e => { if (e.persisted) checkForUpdate(); });
+  window.addEventListener('pageshow', checkForUpdate);   // incl. restores from the back/forward cache
+  window.addEventListener('focus', checkForUpdate);
+  window.addEventListener('online', checkForUpdate);
   setInterval(checkForUpdate, 5 * 60e3);
-  setTimeout(checkForUpdate, 4000);
+  setTimeout(checkForUpdate, 1500);
 })();
