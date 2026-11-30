@@ -47,6 +47,7 @@
   let user = null;
   let projects = [];
   let tasks = [];
+  let syncGen = 0;
   let unsubs = [];
   let loaded = { projects: false, tasks: false };
   let search = '';
@@ -226,8 +227,13 @@
     const t = tasks.find(x => x.id === id);
     if (!t) return;
     const { id: _, ...data } = t;
+    dropTasksLocal([id]); render();
     taskCol().doc(id).delete().catch(fail);
-    toast(`Deleted "${t.title}"`, { action: 'Undo', onAction: () => taskCol().doc(id).set(data).catch(fail) });
+    toast(`Deleted "${t.title}"`, { action: 'Undo', onAction: () => {
+      const back = { ...data, updatedAt: Date.now() };
+      taskMap.set(id, { id, ...back }); setTasksLocal(); render();
+      taskCol().doc(id).set(back).catch(fail);
+    } });
   }
   function setStatus(t, status) {
     const patch = { status };
@@ -353,20 +359,76 @@
       loaded.projects = true;
       onData();
     }, e => { console.error(e); toast('Sync error: ' + e.code); }));
-    unsubs.push(taskCol().onSnapshot(snap => {
-      tasks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      // Critical briefly shipped as a status; it's a priority now
-      tasks.filter(t => t.status === 'critical' && !migrated.has(t.id)).forEach(t => {
-        migrated.add(t.id);
-        const status = t.prevStatus && t.prevStatus !== 'critical' && t.prevStatus !== 'done' ? t.prevStatus : 'todo';
-        t.status = status; t.priority = 'critical';
-        updateTask(t.id, { status, priority: 'critical' });
-      });
-      loaded.tasks = true;
-      onData();
-    }, e => { console.error(e); toast('Sync error: ' + e.code); }));
+    subscribeTasks();
+  }
+  /* ── Task sync: cache + delta listener ──
+     Firestore bills one read per document every time a listener (re)attaches to the whole
+     collection, so listening to every task burned the daily quota on page loads, reconnects and
+     auto-update reloads. Instead: tasks are cached on this device, and the listener only asks for
+     tasks changed since the last sync (updatedAt > since) - a few reads per load, not hundreds.
+     Every task write must therefore set updatedAt. Deletes made on another device are picked up by
+     a full reconcile at most once a week (or via the Backup/Refresh path). */
+  const RECONCILE_MS = 7 * 864e5, SYNC_SLACK = 5 * 60e3;
+  let taskMap = new Map(), taskSince = 0, lastFull = 0, cacheTimer = 0;
+  const taskCacheKey = () => 'taskBoard.tasks.v2.' + (user ? user.uid : '');
+  function saveTaskCache() {
+    clearTimeout(cacheTimer);
+    cacheTimer = setTimeout(() => {
+      try { localStorage.setItem(taskCacheKey(), JSON.stringify({ since: taskSince, lastFull, tasks: [...taskMap.values()] })); } catch (_) {}
+    }, 500);
+  }
+  function setTasksLocal() { tasks = [...taskMap.values()]; }
+  function dropTasksLocal(ids) { ids.forEach(id => taskMap.delete(id)); setTasksLocal(); saveTaskCache(); }
+  function applyTaskDocs(changes, full) {
+    if (full) taskMap = new Map();
+    changes.forEach(c => {
+      if (c.removed) { taskMap.delete(c.id); return; }
+      taskMap.set(c.id, c.data);
+      if (typeof c.data.updatedAt === 'number' && c.data.updatedAt > taskSince) taskSince = c.data.updatedAt;
+    });
+    setTasksLocal();
+    // Critical briefly shipped as a status; it's a priority now
+    tasks.filter(t => t.status === 'critical' && !migrated.has(t.id)).forEach(t => {
+      migrated.add(t.id);
+      const status = t.prevStatus && t.prevStatus !== 'critical' && t.prevStatus !== 'done' ? t.prevStatus : 'todo';
+      t.status = status; t.priority = 'critical';
+      updateTask(t.id, { status, priority: 'critical' });
+    });
+    loaded.tasks = true;
+    saveTaskCache();
+    onData();
+  }
+  async function subscribeTasks() {
+    const uid = user && user.uid, gen = ++syncGen;
+    let cached = null;
+    try { cached = JSON.parse(localStorage.getItem(taskCacheKey())); } catch (_) {}
+    const stale = !cached || !Array.isArray(cached.tasks) || Date.now() - (cached.lastFull || 0) > RECONCILE_MS;
+    if (cached && Array.isArray(cached.tasks)) {
+      taskMap = new Map(cached.tasks.map(t => [t.id, t]));
+      taskSince = cached.since || 0; lastFull = cached.lastFull || 0;
+      if (!stale) { setTasksLocal(); loaded.tasks = true; onData(); }   // show the cached board immediately
+    } else { taskMap = new Map(); taskSince = 0; lastFull = 0; }
+    if (stale) {   // first run on this device (or weekly): one full read to (re)build the cache
+      try {
+        const snap = await taskCol().get();
+        if (gen !== syncGen || !user || user.uid !== uid) return;
+        lastFull = Date.now(); taskSince = 0;
+        applyTaskDocs(snap.docs.map(d => ({ id: d.id, data: { id: d.id, ...d.data() } })), true);
+      } catch (e) {
+        console.error(e); toast('Sync error: ' + (e.code || e.message));
+        if (!loaded.tasks) return;   // nothing cached either: leave the loading screen, user can reload later
+      }
+    }
+    if (gen !== syncGen) return;
+    const since = Math.max(0, taskSince - SYNC_SLACK);
+    unsubs.push(taskCol().where('updatedAt', '>', since).onSnapshot(snap => {
+      const ch = snap.docChanges();
+      if (!ch.length && loaded.tasks) return;
+      applyTaskDocs(ch.map(c => ({ id: c.doc.id, removed: c.type === 'removed', data: { id: c.doc.id, ...c.doc.data() } })), false);
+    }, e => { console.error(e); toast('Sync error: ' + (e.code || e.message)); }));
   }
   function unsubscribe() {
+    syncGen++;
     unsubs.forEach(u => u());
     unsubs = [];
     loaded = { projects: false, tasks: false };
@@ -1450,7 +1512,7 @@
       const batch = db.batch();
       seq.forEach((x, i) => {
         x.order = (i + 1) * 1024;
-        batch.update(taskCol().doc(x.id), x === t ? { ...patch, order: x.order, updatedAt: Date.now() } : { order: x.order });
+        batch.update(taskCol().doc(x.id), x === t ? { ...patch, order: x.order, updatedAt: Date.now() } : { order: x.order, updatedAt: Date.now() });
       });
       Object.assign(t, patch, { order: t.order });
       batch.commit().catch(fail);
@@ -1999,6 +2061,7 @@
     // Firestore batches cap at 500 writes
     const refs = [projCol().doc(p.id), ...owned.map(t => taskCol().doc(t.id))];
     childrenOf(p.id).forEach(c => { c.parentId = p.parentId || null; projCol().doc(c.id).update({ parentId: p.parentId || null }).catch(fail); });   // sub-projects move up a level
+    dropTasksLocal(owned.map(t => t.id));
     try {
       for (let i = 0; i < refs.length; i += 450) {
         const batch = db.batch();
