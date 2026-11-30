@@ -394,6 +394,7 @@
       $('#authSignIn').hidden = true;
       $('#landing').hidden = true;
       $('#searchWrap').hidden = false;
+      $('#backupBtn').hidden = false;
       chip.hidden = false;
       $('#authUserName').textContent = u.displayName || u.email.split('@')[0];
       const av = $('#authUserAvatar');
@@ -409,11 +410,39 @@
       chip.hidden = true;
       $('#notifBtn').hidden = true;
       $('#searchWrap').hidden = true;
+      $('#backupBtn').hidden = true;
       $('#app').hidden = true; document.body.classList.remove('is-app'); setSheet(false);
       $('#loading').hidden = true;
       $('#landing').hidden = false;
     }
   });
+  /* ── Backup: every project and task document, every field, as one JSON file (read-only) ── */
+  async function downloadBackup() {
+    if (!user) return;
+    toast('Preparing backup…');
+    const read = async col => {
+      try { return await col.get({ source: 'server' }); }
+      catch (_) { return col.get(); }   // offline: fall back to this device's synced copy
+    };
+    try {
+      const [ps, ts] = await Promise.all([read(projCol()), read(taskCol())]);
+      const doc = d => ({ id: d.id, ...d.data() });
+      const data = {
+        app: 'Task Board', format: 1, exportedAt: new Date().toISOString(),
+        fromServer: !ps.metadata.fromCache && !ts.metadata.fromCache,
+        counts: { projects: ps.size, tasks: ts.size, completed: ts.docs.filter(d => d.data().status === 'done').length },
+        projects: ps.docs.map(doc), tasks: ts.docs.map(doc)
+      };
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = `task-board-backup-${todayStr()}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      toast(`Backup saved: ${ps.size} projects, ${ts.size} tasks${data.fromServer ? '' : ' (offline copy)'}`, { duration: 5000 });
+    } catch (e) { console.error(e); toast('Backup failed: ' + (e.code || e.message)); }
+  }
+  $('#backupBtn').addEventListener('click', downloadBackup);
+
   function signIn() {
     auth.signInWithPopup(new firebase.auth.GoogleAuthProvider())
       .catch(e => { if (e.code !== 'auth/popup-closed-by-user') toast('Sign-in failed: ' + e.message); });
