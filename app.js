@@ -26,7 +26,7 @@
     '#ff158a', '#037f4c', '#784bd1', '#ff642e', '#66ccff', '#7f5347', '#9aadbd'
   ];
   const SMART_VIEWS = [
-    { id: 'dashboard', label: 'Dashboard', icon: '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>' },
+    { id: 'dashboard', label: 'Home', icon: '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>' },
     { id: 'today',     label: 'Today',     icon: '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="3" y="5" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 10h18M8 3v4M16 3v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' },
     { id: 'upcoming',  label: 'Upcoming',  icon: '<svg viewBox="0 0 24 24" width="16" height="16"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' },
     { id: 'overdue',   label: 'Overdue',   icon: '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 3l10 18H2L12 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4M12 17.5v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' },
@@ -59,7 +59,7 @@
 
   function loadPrefs() {
     const def = { view: { kind: 'smart', id: 'dashboard' }, mode: 'table', collapsed: {}, subsCollapsed: {}, projCollapsed: {} };
-    try { const p = Object.assign(def, JSON.parse(localStorage.getItem(PREFS_KEY)) || {}); p.view = def.view; return p; }   // the app always opens on the dashboard
+    try { const p = Object.assign({}, def, JSON.parse(localStorage.getItem(PREFS_KEY)) || {}); p.view = { kind: 'smart', id: 'dashboard' }; return p; }   // the app always opens on Home
     catch (_) { return def; }
   }
   function savePrefs() {
@@ -411,7 +411,7 @@
       $('#notifBtn').hidden = true;
       $('#searchWrap').hidden = true;
       $('#backupBtn').hidden = true;
-      $('#app').hidden = true; document.body.classList.remove('is-app'); setSheet(false);
+      $('#app').hidden = true; document.body.classList.remove('is-app', 'side-open');
       $('#loading').hidden = true;
       $('#landing').hidden = false;
     }
@@ -546,7 +546,7 @@
       completed: tasks.length - open.length
     };
     const v = prefs.view;
-    $('#smartNav').innerHTML = SMART_VIEWS.filter(s => s.id !== 'dashboard').map(s => `
+    $('#smartNav').innerHTML = SMART_VIEWS.map(s => `
       <button class="nav-item ${v.kind === 'smart' && v.id === s.id ? 'active' : ''}" data-smart="${s.id}">
         <span class="nav-icon">${s.icon}</span>
         <span class="nav-name">${s.label}</span>
@@ -567,8 +567,11 @@
       : `<div class="side-empty">No projects yet</div>`;
   }
 
-  /* Mobile bottom tab bar + "Projects" bottom sheet */
+  /* Mobile bottom tab bar: Home, Today, +, Search, Menu. Menu slides in the same sidebar used on desktop,
+     so there is one list of views and projects on every device. */
   const BN_ICONS = {
+    search: '<svg viewBox="0 0 24 24" width="22" height="22"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    menu: '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
     dashboard: '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>',
     today: '<svg viewBox="0 0 24 24" width="22" height="22"><rect x="3" y="5" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 10h18M8 3v4M16 3v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
     add: '<svg viewBox="0 0 24 24" width="26" height="26"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>',
@@ -579,40 +582,23 @@
     const v = prefs.view, today = todayStr();
     const dueN = tasks.filter(t => !isDone(t) && t.due && t.due <= today).length;
     const smart = (id, label) => `<button class="bn-item ${v.kind === 'smart' && v.id === id ? 'active' : ''}" data-smart="${id}">${BN_ICONS[id]}<span>${label}</span>${id === 'today' && dueN ? `<i class="bn-badge">${dueN}</i>` : ''}</button>`;
+    const onOther = !(v.kind === 'smart' && (v.id === 'dashboard' || v.id === 'today'));
+    const overdueN = tasks.filter(isOverdue).length;
     $('#bottomNav').innerHTML =
       smart('dashboard', 'Home') + smart('today', 'Today') +
-      `<button class="bn-item bn-add" data-bn="add" aria-label="New task">${BN_ICONS.add}</button>` +
-      smart('all', 'All') +
-      `<button class="bn-item ${v.kind === 'project' ? 'active' : ''}" data-bn="projects">${BN_ICONS.projects}<span>Projects</span></button>`;
-    const row = (attr, id, label, active, dot, n) => `<button class="sheet-row ${active ? 'active' : ''}" ${attr}="${id}">${dot ? `<span class="proj-dot" style="background:${esc(dot)}"></span>` : ''}<span class="sheet-name">${esc(label)}</span><span class="sheet-n">${n || ''}</span></button>`;
-    const open = tasks.filter(t => !isDone(t)), pcs = projCounts(open);
-    $('#sheetBody').innerHTML =
-      `<div class="sheet-title">Projects</div>` +
-      (projects.length ? projects.filter(p => visibleProjects().includes(p)).map(p => row('data-project', p.id, indentName(p), v.kind === 'project' && v.id === p.id, p.color, pcs[p.id])).join('') : `<div class="side-empty">No projects yet</div>`) +
-      `<button class="sheet-row sheet-new" data-bn="new-project">+ New project</button>` +
-      `<div class="sheet-title">Lists</div>` +
-      row('data-smart', 'upcoming', 'Upcoming', v.kind === 'smart' && v.id === 'upcoming', null, open.filter(t => t.due && t.due > today).length) +
-      row('data-smart', 'overdue', 'Overdue', v.kind === 'smart' && v.id === 'overdue', null, open.filter(isOverdue).length) +
-      row('data-smart', 'completed', 'Completed', v.kind === 'smart' && v.id === 'completed', null, tasks.length - open.length);
+      `<button class="bn-item bn-add" data-bn="add" aria-label="Add a task">${BN_ICONS.add}</button>` +
+      `<button class="bn-item" data-bn="search">${BN_ICONS.search}<span>Search</span></button>` +
+      `<button class="bn-item ${onOther ? 'active' : ''}" data-bn="menu" aria-label="Menu: lists and projects">${BN_ICONS.menu}<span>Menu</span>${overdueN ? '<i class="bn-badge dot"></i>' : ''}</button>`;
   }
-  function setSheet(on) {
-    document.body.classList.toggle('sheet-open', on);
-    $('#projSheet').setAttribute('aria-hidden', String(!on));
-  }
-  function bottomClick(e) {
-    const sm = e.target.closest('[data-smart]'), p = e.target.closest('[data-project]'), bn = e.target.closest('[data-bn]');
-    if (sm) { setSheet(false); setView({ kind: 'smart', id: sm.dataset.smart }); }
-    else if (p) { setSheet(false); setView({ kind: 'project', id: p.dataset.project }); }
-    else if (bn) {
-      const k = bn.dataset.bn;
-      if (k === 'add') { setSheet(false); openDrawer(null); }
-      else if (k === 'projects') setSheet(!document.body.classList.contains('sheet-open'));
-      else if (k === 'new-project') { setSheet(false); $('#addProjectBtn').click(); }
-    }
-  }
-  $('#bottomNav').addEventListener('click', bottomClick);
-  $('#projSheet').addEventListener('click', bottomClick);
-  $('#sheetScrim').addEventListener('click', () => setSheet(false));
+  $('#bottomNav').addEventListener('click', e => {
+    const sm = e.target.closest('[data-smart]'), bn = e.target.closest('[data-bn]');
+    if (sm) return setView({ kind: 'smart', id: sm.dataset.smart });
+    if (!bn) return;
+    const k = bn.dataset.bn;
+    if (k === 'add') { document.body.classList.remove('side-open'); focusQuickAdd(); }
+    else if (k === 'search') { document.body.classList.remove('side-open'); openJump(); }
+    else if (k === 'menu') document.body.classList.toggle('side-open');
+  });
 
   function renderHeader() {
     const v = prefs.view;
@@ -646,6 +632,36 @@
       ? `${open} open · ${list.length - open} completed`
       : currentMode() === 'calendar' ? 'Every task with a due date. Click a day to see what\'s due.' : subs[v.id];
     $$('.tab').forEach(tb => tb.classList.toggle('active', tb.dataset.mode === currentMode()));
+    $('.toolbar').hidden = dash;
+
+    // Where you are: Home › Parent › This project
+    const crumbs = $('#crumbs');
+    const trail = [];
+    for (let a = p && projectOf(p.parentId), n = 0; a && n < 50; a = projectOf(a.parentId), n++) trail.unshift(a);
+    crumbs.hidden = !p;
+    crumbs.innerHTML = p ? [
+      `<button class="crumb" data-action="goto" data-kind="smart" data-id="dashboard">Home</button>`,
+      ...trail.map(a => `<button class="crumb" data-action="goto" data-kind="project" data-id="${a.id}"><span class="proj-dot" style="background:${esc(a.color)}"></span>${esc(a.name)}</button>`),
+      `<span class="crumb here" aria-current="page">${esc(p.name)}</span>`
+    ].join('<span class="crumb-sep" aria-hidden="true">›</span>') : '';
+
+    // Sub-projects one tap away
+    const kids = p ? childrenOf(p.id) : [];
+    const chips = $('#subChips');
+    chips.hidden = !p;
+    if (p) {
+      const pc = projCounts(tasks.filter(t => !isDone(t)));
+      chips.innerHTML = kids.map(k => `<button class="sub-chip" data-action="goto" data-kind="project" data-id="${k.id}">
+          <span class="proj-dot" style="background:${esc(k.color)}"></span>${esc(k.name)}<span class="sub-chip-n">${pc[k.id] || ''}</span></button>`).join('') +
+        `<button class="sub-chip add" data-action="add-subproject" data-id="${p.id}">+ Sub-project</button>`;
+    }
+
+    // Active list filter (set from Search › "Show matches in this list")
+    const fb = $('#filterBar');
+    fb.hidden = !search;
+    fb.innerHTML = search ? `<span>Showing tasks matching <b>“${esc(search)}”</b></span><button type="button" class="link-btn" data-action="clear-filter">Clear</button>` : '';
+
+    updateQuickAddHint();
   }
 
   /* Snapshots re-render the body while someone may be typing in an add box;
@@ -1022,11 +1038,12 @@
   $('#menuBtn').addEventListener('click', () => document.body.classList.toggle('side-open'));
   $('#scrim').addEventListener('click', () => document.body.classList.remove('side-open'));
 
-  let searchTimer;
-  $('#search').addEventListener('input', e => {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { search = e.target.value.trim(); renderHeader(); renderBody(); }, 120);
-  });
+  /* The in-list filter (`search`) is set from the Search box ("Show matches in this list") and cleared from the filter bar */
+  function setFilter(q) {
+    search = (q || '').trim();
+    renderHeader(); renderBody();
+  }
+  $('#searchWrap').addEventListener('click', () => openJump());
 
   /* ── Drag & drop projects in the sidebar: drop on the top/bottom edge of a row to reorder,
      or on its middle to nest underneath it as a sub-project ── */
@@ -1103,22 +1120,12 @@
   function setView(v, fromHistory) {
     document.body.classList.remove('side-open');
     if (!fromHistory) {
-      // History is at most [dashboard, current view]: back from any view lands on the dashboard,
-      // and only back from the dashboard leaves the app.
-      const cur = history.state && history.state.view;
-      if (isDash(v) && cur && !isDash(cur)) {
-        // popstate renders the dashboard (prefs.view is still the old view, so it sees a change).
-        // If there is no dashboard entry to go back to, popstate never fires: fall back to rendering directly.
-        history.back();
-        setTimeout(() => {
-          if (!isDash(prefs.view)) { history.replaceState({ view: v }, ''); navState = history.state; setView(v, true); }
-        }, 300);
-        return;
-      }
-      if (!isDash(v) && isDash(cur)) history.pushState({ view: v }, '');
-      else if (!isDash(v)) history.replaceState({ view: v }, '');
+      // Every view change is its own history entry, so Back returns to the page you came from
+      const same = prefs.view.kind === v.kind && prefs.view.id === v.id;
+      if (!same) history.pushState({ view: v }, '');
       navState = history.state;
     }
+    if (prefs.view.kind !== v.kind || prefs.view.id !== v.id) search = '';   // a list filter belongs to the list it was set on
     prefs.view = v; savePrefs();
     render();
     window.scrollTo(0, 0);
@@ -1134,7 +1141,6 @@
     if (dlg) { dlg.close(); closed = true; }
     if (!$('#popMenu').hidden) { closeMenu(); closed = true; }
     if ($('#drawer').classList.contains('open')) { closeDrawer(); closed = true; }
-    if (document.body.classList.contains('sheet-open')) { setSheet(false); closed = true; }
     if (document.body.classList.contains('side-open')) { document.body.classList.remove('side-open'); closed = true; }
     return closed;
   }
@@ -1177,7 +1183,6 @@
     } else { prefs.mode = mode; savePrefs(); }
     renderHeader(); renderBody();
   }));
-  $('#newTaskBtn').addEventListener('click', () => openDrawer(null));
   function setHideDone(on) {
     prefs.hideDone = on; savePrefs();
     renderHeader(); renderBody();
@@ -1588,16 +1593,16 @@
   });
 
   /* ── Task drawer ── */
-  function openDrawer(id) {
+  function openDrawer(id, preset) {   // preset: fields carried over from the quick-add bar ("Details")
     const t = id ? tasks.find(x => x.id === id) : null;
     editingTaskId = id; drawerToken++;
     const v = prefs.view;
-    draft = t ? { ...t } : {
+    draft = t ? { ...t } : Object.assign({
       title: '', notes: '', status: 'todo', priority: '',
       projectId: v.kind === 'project' ? v.id : null, categoryId: '',
       due: currentMode() === 'calendar' ? calSelected : v.kind === 'smart' && v.id === 'today' ? todayStr() : '', dueTime: '',
       reminderMode: 'none', reminderAt: null, subtasks: []
-    };
+    }, preset || {});
     draft.subtasks = subsOf(draft).map(st => ({ ...st }));
     $('#fTitle').value = draft.title;
     $('#fNotes').value = draft.notes || '';
@@ -1621,6 +1626,7 @@
     $('#drawer').setAttribute('aria-hidden', 'false');
     $('#drawerScrim').classList.add('open');
     setTimeout(() => { if (!t) $('#fTitle').focus(); }, 50);
+    if (!t && preset && preset.title) scheduleSave();   // carried-over title counts as typed, so it autosaves
   }
   /* ── Comments (saved immediately, separate from the autosaved draft) ── */
   function renderComments() {
@@ -1881,10 +1887,17 @@
       if (!$('#popMenu').hidden) closeMenu();
       else if ($('#drawer').classList.contains('open')) closeDrawer();
     }
-    if (e.key === 'n' && !e.metaKey && !e.ctrlKey && user && !$('#app').hidden &&
-        !e.target.closest('input,textarea,select,[contenteditable]') && !$('#drawer').classList.contains('open') && !$('#projectModal').open) {
-      e.preventDefault(); openDrawer(null);
+    const free = user && !$('#app').hidden && !e.target.closest('input,textarea,select,[contenteditable]') &&
+      !$('#drawer').classList.contains('open') && !document.querySelector('dialog[open]');
+    if ((e.key === 'k' || e.key === 'K') && (e.metaKey || e.ctrlKey) && user && !$('#app').hidden) {
+      e.preventDefault();
+      if ($('#jump').open) closeJump(); else openJump();
+      return;
     }
+    if (!free || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'n') { e.preventDefault(); focusQuickAdd(); }        // N: type a new task
+    else if (e.key === 'N') { e.preventDefault(); openDrawer(null); }  // Shift+N: full task form
+    else if (e.key === '/') { e.preventDefault(); openJump(); }
   });
 
   /* ── Project modal ── */
@@ -2057,6 +2070,251 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && user && !$('#app').hidden) { render(); checkReminders(); }
   });
+
+  /* ── Header links: path, sub-projects, filter bar ── */
+  $('.main-head').addEventListener('click', e => {
+    const a = e.target.closest('[data-action]');
+    if (!a) return;
+    const act = a.dataset.action;
+    if (act === 'goto') setView({ kind: a.dataset.kind, id: a.dataset.id });
+    else if (act === 'add-subproject') openProjectModal(null, a.dataset.id);
+    else if (act === 'clear-filter') setFilter('');
+  });
+
+  /* ── Quick add ──
+     One line at the top of every page. Defaults come from the page you're on (its project, or the day
+     for Today / Upcoming / Calendar); anything typed (#project, !priority, a date or time) overrides them.
+     Chips under the box show what will be saved; × on a chip keeps those words in the title instead. */
+  const qaInput = $('#qaInput');
+  let qaIgnore = new Set();
+  let qaSuggest = { items: [], idx: 0, from: -1 };
+
+  function quickDefaults() {
+    const v = prefs.view, today = todayStr();
+    const d = { projectId: v.kind === 'project' ? v.id : null, due: '' };
+    if (currentMode() === 'calendar') d.due = calSelected;
+    else if (v.kind === 'smart' && (v.id === 'today' || v.id === 'overdue')) d.due = today;
+    else if (v.kind === 'smart' && v.id === 'upcoming') d.due = addDays(today, 1);
+    return d;
+  }
+  function quickParse() {
+    const r = parseQuickAdd(qaInput.value, { projects: projects.map(p => ({ id: p.id, name: p.name })), today: todayStr(), ignore: qaIgnore });
+    const d = quickDefaults();
+    const typedProject = r.projectId !== undefined;
+    return {
+      ...r,
+      typedProject,
+      projectId: typedProject ? r.projectId : d.projectId,
+      due: r.due || d.due || (r.dueTime ? todayStr() : ''),
+      typedDue: !!r.due
+    };
+  }
+  function updateQuickAddHint() {
+    const v = prefs.view, p = v.kind === 'project' ? projectOf(v.id) : null;
+    qaInput.placeholder = p ? `Add a task to ${p.name}…`
+      : v.kind === 'smart' && v.id === 'today' ? 'Add a task due today…'
+      : v.kind === 'smart' && v.id === 'upcoming' ? 'Add a task due tomorrow…'
+      : 'Add a task…   try: Call plumber tomorrow 3pm !high #House';
+    renderQuickChips();
+  }
+  function renderQuickChips() {
+    const box = $('#qaChips');
+    if (!qaInput.value.trim()) {
+      box.innerHTML = document.activeElement === qaInput
+        ? `<span class="qa-help">Dates: <b>today</b>, <b>fri</b>, <b>dec 5</b>, <b>next week</b> · Time: <b>3pm</b> · Priority: <b>!high</b> · Project: <b>#</b>name</span>`
+        : '';
+      return;
+    }
+    const r = quickParse(), chips = [];
+    const x = key => key ? `<button type="button" class="qa-x" data-ignore="${esc(key)}" aria-label="Keep these words in the title">×</button>` : '';
+    const tok = type => r.tokens.find(k => k.type === type);
+    const proj = projectOf(r.projectId);
+    if (proj || r.typedProject) chips.push(`<span class="qa-chip ${r.typedProject ? 'typed' : ''}"><span class="proj-dot" style="background:${esc(proj ? proj.color : NO_PROJECT.color)}"></span>${esc(proj ? proj.name : NO_PROJECT.name)}${x(tok('project')?.key)}</span>`);
+    else chips.push(`<span class="qa-chip muted">No project</span>`);
+    if (r.due) chips.push(`<span class="qa-chip ${r.typedDue ? 'typed' : ''}">📅 ${esc(fmtDue({ due: r.due, dueTime: r.dueTime }))}${x(tok('date')?.key)}${tok('time') && !tok('date') ? x(tok('time').key) : ''}</span>`);
+    if (r.priority) { const pr = priorityOf(r.priority); chips.push(`<span class="qa-chip typed" style="--pc:${pr.color}"><i class="qa-pr"></i>${labelHtml(pr)}${x(tok('priority')?.key)}</span>`); }
+    if (r.unknownProject && !r.typedProject && $('#qaSuggest').hidden) chips.push(`<span class="qa-chip warn">No project named “${esc(r.unknownProject)}”</span>`);
+    if (!r.title) chips.push(`<span class="qa-chip warn">Add a task name</span>`);
+    box.innerHTML = chips.join('');
+  }
+  $('#qaChips').addEventListener('mousedown', e => { if (e.target.closest('.qa-x')) e.preventDefault(); });   // keep focus in the box
+  $('#qaChips').addEventListener('click', e => {
+    const b = e.target.closest('[data-ignore]');
+    if (!b) return;
+    qaIgnore.add(b.dataset.ignore);
+    renderQuickChips(); qaInput.focus();
+  });
+
+  /* "#" suggestions while typing a project name */
+  function updateSuggest() {
+    const pos = qaInput.selectionStart ?? qaInput.value.length;
+    const m = qaInput.value.slice(0, pos).match(/(^|\s)#([^#!]{0,40})$/);
+    const box = $('#qaSuggest');
+    if (!m || !projects.length) { qaSuggest.items = []; box.hidden = true; return; }
+    const q = m[2].toLowerCase(), qn = q.replace(/[^a-z0-9]+/g, '');
+    // "#Kitchen " already names a project exactly: stop suggesting, so Enter adds the task
+    if (/\s$/.test(q) && projects.some(p => p.name.toLowerCase() === q.trim())) { qaSuggest.items = []; box.hidden = true; return; }
+    const scored = projects.map(p => {
+      const n = p.name.toLowerCase(), nn = n.replace(/[^a-z0-9]+/g, '');
+      return { p, s: n.startsWith(q) ? 0 : nn.startsWith(qn) ? 1 : n.includes(q) ? 2 : -1 };
+    }).filter(x => x.s >= 0 && !(x.p.name.toLowerCase() === q.trimEnd() && q.endsWith(' '))).sort((a, b) => a.s - b.s).slice(0, 6);
+    if (!scored.length || (q.includes(' ') && scored[0].s !== 0)) { qaSuggest.items = []; box.hidden = true; return; }
+    qaSuggest = { items: scored.map(x => x.p), idx: Math.min(qaSuggest.idx, scored.length - 1), from: pos - m[2].length - 1 };
+    box.innerHTML = qaSuggest.items.map((p, i) => `<button type="button" role="option" class="qa-opt ${i === qaSuggest.idx ? 'on' : ''}" data-i="${i}" aria-selected="${i === qaSuggest.idx}">
+        <span class="proj-dot" style="background:${esc(p.color)}"></span><span>${esc(p.name)}</span><small>${esc(pathOf(p))}</small></button>`).join('');
+    box.hidden = false;
+  }
+  function pickSuggest(i) {
+    const p = qaSuggest.items[i]; if (!p) return;
+    const pos = qaInput.selectionStart ?? qaInput.value.length, v = qaInput.value;
+    const next = v.slice(0, qaSuggest.from) + '#' + p.name + ' ' + v.slice(pos).replace(/^\s+/, '');
+    qaInput.value = next;
+    const caret = qaSuggest.from + p.name.length + 2;
+    qaInput.setSelectionRange(caret, caret);
+    qaSuggest = { items: [], idx: 0, from: -1 }; $('#qaSuggest').hidden = true;
+    renderQuickChips(); qaInput.focus();
+  }
+  $('#qaSuggest').addEventListener('mousedown', e => e.preventDefault());
+  $('#qaSuggest').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) pickSuggest(Number(b.dataset.i)); });
+
+  qaInput.addEventListener('input', () => {
+    if (!qaInput.value.trim()) qaIgnore = new Set();
+    updateSuggest(); renderQuickChips();
+  });
+  qaInput.addEventListener('focus', renderQuickChips);
+  qaInput.addEventListener('blur', () => setTimeout(() => { $('#qaSuggest').hidden = true; if (document.activeElement !== qaInput) renderQuickChips(); }, 120));
+  qaInput.addEventListener('keydown', e => {
+    const open = !$('#qaSuggest').hidden && qaSuggest.items.length;
+    if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      qaSuggest.idx = (qaSuggest.idx + (e.key === 'ArrowDown' ? 1 : -1) + qaSuggest.items.length) % qaSuggest.items.length;
+      updateSuggest(); return;
+    }
+    if (open && (e.key === 'Enter' || e.key === 'Tab')) { e.preventDefault(); pickSuggest(qaSuggest.idx); return; }
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (open) { $('#qaSuggest').hidden = true; qaSuggest.items = []; }
+      else if (qaInput.value) { qaInput.value = ''; qaIgnore = new Set(); renderQuickChips(); }
+      else qaInput.blur();
+    }
+  });
+  $('#quickAdd').addEventListener('submit', e => {
+    e.preventDefault();
+    const r = quickParse();
+    if (!r.title) { renderQuickChips(); qaInput.focus(); return; }
+    const data = { title: r.title, projectId: projectOf(r.projectId) ? r.projectId : null };
+    if (r.due) data.due = r.due;
+    if (r.due && r.dueTime) data.dueTime = r.dueTime;
+    if (r.priority) data.priority = r.priority;
+    const saving = createTask(data);
+    const where = projectOf(data.projectId)?.name || NO_PROJECT.name;
+    toast(`Added to ${where}${data.due ? ' · ' + fmtDue(data) : ''}`, { action: 'Open', onAction: () => saving.then(ref => ref && openDrawer(ref.id)) });
+    qaInput.value = ''; qaIgnore = new Set();
+    renderQuickChips(); qaInput.focus();
+  });
+  $('#qaMore').addEventListener('click', () => {
+    const r = quickParse();
+    const preset = { projectId: projectOf(r.projectId) ? r.projectId : null, due: r.due || '', dueTime: r.due ? (r.dueTime || '') : '' };
+    if (r.title) preset.title = r.title;
+    if (r.priority) preset.priority = r.priority;
+    qaInput.value = ''; qaIgnore = new Set(); renderQuickChips();
+    openDrawer(null, preset);
+  });
+  function focusQuickAdd() {
+    if ($('#drawer').classList.contains('open')) closeDrawer();
+    window.scrollTo(0, 0);
+    qaInput.focus();
+  }
+
+  /* ── Search / jump to (Ctrl+K, "/", or Search on phones) ── */
+  function pathOf(p) {
+    const names = [];
+    for (let a = projectOf(p.parentId), n = 0; a && n < 50; a = projectOf(a.parentId), n++) names.unshift(a.name);
+    return names.join(' › ');
+  }
+  let jump = { items: [], idx: 0 };
+  function openJump() {
+    const d = $('#jump');
+    if (!d.open) d.showModal();
+    $('#jumpInput').value = '';
+    jump.idx = 0;
+    renderJump();
+    $('#jumpInput').focus();
+  }
+  function closeJump() { if ($('#jump').open) $('#jump').close(); }
+  function taskMatch(t, q) {
+    if (t.title.toLowerCase().includes(q)) return 'title';
+    if ((t.notes || '').toLowerCase().includes(q)) return 'notes';
+    if (subsOf(t).some(st => (st.title || '').toLowerCase().includes(q) || (st.notes || '').toLowerCase().includes(q))) return 'a subtask';
+    if (commentsOf(t).some(c => (c.text || '').toLowerCase().includes(q))) return 'a comment';
+    return null;
+  }
+  function renderJump() {
+    const q = $('#jumpInput').value.trim().toLowerCase();
+    const today = todayStr(), open = tasks.filter(t => !isDone(t));
+    const counts = { today: open.filter(t => t.due && t.due <= today).length, upcoming: open.filter(t => t.due && t.due > today).length,
+      overdue: open.filter(isOverdue).length, all: open.length, completed: tasks.length - open.length };
+    const pc = projCounts(open);
+    const items = [], html = [];
+    const head = label => html.push(`<div class="jump-head">${label}</div>`);
+    const add = (item, inner) => { item.i = items.length; items.push(item); html.push(`<button type="button" role="option" class="jump-item" data-i="${item.i}">${inner}</button>`); };
+
+    const views = SMART_VIEWS.filter(s => !q || s.label.toLowerCase().includes(q));
+    const projs = projects.filter(p => !q || p.name.toLowerCase().includes(q));
+    if (q) {
+      const v = prefs.view, here = v.kind === 'project' ? projectOf(v.id)?.name : SMART_VIEWS.find(s => s.id === v.id)?.label;
+      const hits = tasks.map(t => ({ t, where: taskMatch(t, q) })).filter(x => x.where)
+        .sort((a, b) => (isDone(a.t) - isDone(b.t)) || ((a.where === 'title' ? 0 : 1) - (b.where === 'title' ? 0 : 1)) || sortOpen(a.t, b.t));
+      head(`Tasks · ${hits.length}`);
+      hits.slice(0, 30).forEach(({ t, where }) => {
+        const p = projectOf(t.projectId), st = statusOf(t.status);
+        add({ kind: 'task', id: t.id }, `<span class="jump-status" style="background:${st.color}" title="${esc(st.label)}"></span>
+          <span class="jump-main"><span class="jump-title ${isDone(t) ? 'done' : ''}">${esc(t.title)}</span>
+          <small>${[p ? (pathOf(p) ? pathOf(p) + ' › ' : '') + p.name : NO_PROJECT.name, t.due ? fmtDue(t) : '', where !== 'title' ? 'matched in ' + where : ''].filter(Boolean).map(esc).join(' · ')}</small></span>`);
+      });
+      if (!hits.length) html.push(`<p class="jump-empty">No tasks match “${esc(q)}”.</p>`);
+      if (hits.length) add({ kind: 'filter', q }, `<span class="jump-icon">⌕</span><span class="jump-main">Show matches in ${esc(here || 'this list')}<small>Filters the page you're on</small></span>`);
+    }
+    if (views.length) {
+      head('Lists');
+      views.forEach(s => add({ kind: 'smart', id: s.id }, `<span class="jump-icon">${s.icon}</span><span class="jump-main">${esc(s.label)}</span><span class="jump-n">${counts[s.id] || ''}</span>`));
+    }
+    if (projs.length) {
+      head('Projects');
+      projs.forEach(p => add({ kind: 'project', id: p.id }, `<span class="proj-dot" style="background:${esc(p.color)}"></span>
+        <span class="jump-main">${esc(p.name)}${pathOf(p) ? `<small>${esc(pathOf(p))}</small>` : ''}</span><span class="jump-n">${pc[p.id] || ''}</span>`));
+    }
+    jump.items = items;
+    jump.idx = Math.min(jump.idx, Math.max(0, items.length - 1));
+    $('#jumpList').innerHTML = html.join('');
+    markJump();
+  }
+  function markJump() {
+    $$('.jump-item', $('#jumpList')).forEach(b => {
+      const on = Number(b.dataset.i) === jump.idx;
+      b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on));
+      if (on) b.scrollIntoView({ block: 'nearest' });
+    });
+  }
+  function pickJump(i) {
+    const it = jump.items[i]; if (!it) return;
+    closeJump();
+    if (it.kind === 'smart' || it.kind === 'project') setView({ kind: it.kind, id: it.id });
+    else if (it.kind === 'task') openDrawer(it.id);
+    else if (it.kind === 'filter') setFilter(it.q);
+  }
+  $('#jumpInput').addEventListener('input', () => { jump.idx = 0; renderJump(); });
+  $('#jumpInput').addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = jump.items.length; if (!n) return;
+      jump.idx = (jump.idx + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; markJump();
+    } else if (e.key === 'Enter') { e.preventDefault(); pickJump(jump.idx); }
+  });
+  $('#jumpList').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) pickJump(Number(b.dataset.i)); });
+  $('#jumpClose').addEventListener('click', closeJump);
+  $('#jump').addEventListener('click', e => { if (e.target === $('#jump')) closeJump(); });   // backdrop
+  try { if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) $('#searchKbd').textContent = '⌘K'; } catch (_) {}
 
   /* ── Auto-update ──
      A home-screen shortcut on iOS keeps serving cached files for ages. Whenever the app comes back

@@ -3,7 +3,10 @@
 A monday.com-style task manager: projects, tasks, statuses, priorities, due dates and reminders.
 Vanilla JS, no build step. Data syncs through Firebase (Google sign-in + Firestore).
 
-- **Views:** Today, Upcoming, Overdue, All tasks, Completed, and one view per project
+- **Navigation:** one menu on every device: Home, Today, Upcoming, Overdue, All tasks, Completed, then projects. On desktop it's the sidebar; on phones the bottom bar (Home, Today, +, Search, Menu) and Menu slides the same sidebar in. Back returns to the page you came from. Project pages show their path (Home › House › Bathroom) and their sub-projects as chips.
+- **Quick add:** the box at the top of every page. Type and press Enter. It defaults to the page you're on (its project, or today on Today, tomorrow on Upcoming, the picked day on Calendar). Typed shortcuts override that: `#Project` (suggestions as you type), `!low` `!med` `!high` `!crit`, dates (`today`, `tomorrow`, `friday`, `on fri`, `next week`, `in 3 days`, `dec 5`, `2026-12-05`) and times (`3pm`, `at 15:00`, `noon`). Chips show what will be saved; × on a chip keeps those words in the title. **Details** opens the full form with what you typed. Parsing lives in `quick-add.js`.
+- **Search / jump to:** `Ctrl+K` / `⌘K`, `/`, or Search on phones. Finds tasks by title, notes, subtasks and comments, and jumps to any list or project. "Show matches in …" filters the current page (Clear in the bar under the box).
+- **Backup:** the download button in the top bar saves every project and task (all fields, including subtasks and comments) as a JSON file.
 - **Layouts:** Table (color-coded groups, click-to-change status/priority pills, inline due dates), Kanban (drag cards between statuses) and Calendar (click a day to list what's due). Each project remembers its own layout.
 - **Statuses:** Not started, Working on it, Stuck, Done
 - **Priorities:** Low, Medium, High, Critical (red, with a "!" mark)
@@ -13,9 +16,9 @@ Vanilla JS, no build step. Data syncs through Firebase (Google sign-in + Firesto
 - **Reminders:** browser notifications (click the bell in the top bar to allow them) plus an in-app toast. They fire while the app is open in any tab; reminders missed while it was closed fire the next time you open it.
 - **Hide completed:** toolbar switch hides finished tasks in Table, Kanban and Calendar (remembered per browser; the Completed view ignores it).
 - **Reorder:** drag the ⋮⋮ handle on a table row (mouse or touch), or focus it and use the arrow keys. Works in project views and All tasks; in All tasks, dropping into another project's group moves the task there. Today/Upcoming/Overdue stay sorted by due date.
-- **Shortcut:** press `N` for a new task
+- **Shortcuts:** `N` quick add · `Shift+N` full task form · `Ctrl+K` / `⌘K` or `/` search
 
 Firestore layout: `users/{uid}/projects/{id}` and `users/{uid}/tasks/{id}`, covered by the
 `users/{userId}/{document=**}` rule in the shared `budget-planner-fb` project.
 
-When editing `app.js` or `styles.css`, bump the `?v=` query string in `index.html` so browsers pick up the change.
+When editing `app.js`, `quick-add.js` or `styles.css`, bump the `?v=` query string in `index.html` so browsers pick up the change.

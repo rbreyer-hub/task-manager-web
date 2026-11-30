@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="styles.css?v=20261130a">
+<link rel="stylesheet" href="styles.css?v=20261130c">
 </head>
 <body>
 
@@ -25,10 +25,11 @@
     <span class="brand-mark"><i></i><i></i><i></i></span>
     <span class="brand-name">Task Board</span>
   </a>
-  <div class="search-wrap" id="searchWrap" hidden>
+  <button type="button" class="search-wrap" id="searchWrap" hidden aria-label="Search or jump to (Ctrl+K)">
     <svg viewBox="0 0 24 24" width="16" height="16"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-    <input id="search" type="search" placeholder="Search tasks" autocomplete="off">
-  </div>
+    <span class="search-ph">Search or jump to…</span>
+    <kbd class="search-kbd" id="searchKbd">Ctrl K</kbd>
+  </button>
   <div class="topbar-right">
     <button class="icon-btn" id="themeBtn" data-mode="system" title="Theme: match system" aria-label="Change theme">
       <svg class="i-sun" viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -87,6 +88,7 @@
 
   <main class="main">
     <div class="main-head">
+      <nav class="crumbs" id="crumbs" aria-label="You are here" hidden></nav>
       <div class="main-title-row">
         <span class="title-dot" id="titleDot"></span>
         <h2 id="mainTitle">Today</h2>
@@ -95,6 +97,18 @@
         </button>
       </div>
       <p class="main-sub" id="mainSub"></p>
+      <div class="sub-chips" id="subChips" hidden></div>
+      <form class="quick-add" id="quickAdd" autocomplete="off">
+        <div class="qa-box">
+          <svg class="qa-plus" viewBox="0 0 24 24" width="18" height="18"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+          <input id="qaInput" maxlength="300" enterkeyhint="done" aria-label="Add a task" placeholder="Add a task…   try: Call plumber tomorrow 3pm !high #House">
+          <button type="button" class="btn btn-ghost qa-more" id="qaMore" title="Open the full task form">Details</button>
+          <button type="submit" class="btn btn-primary qa-add">Add</button>
+        </div>
+        <div class="qa-chips" id="qaChips" aria-live="polite"></div>
+        <div class="qa-suggest" id="qaSuggest" role="listbox" hidden></div>
+      </form>
+      <div class="filter-bar" id="filterBar" hidden></div>
       <div class="toolbar">
         <div class="tabs" role="tablist">
           <button class="tab active" data-mode="table" role="tab">
@@ -115,7 +129,6 @@
           Hide completed
           <span class="switch-count" id="hideDoneCount"></span>
         </button>
-        <button class="btn btn-primary" id="newTaskBtn">New task</button>
       </div>
     </div>
     <div class="main-body" id="mainBody"></div>
@@ -224,12 +237,20 @@
 <!-- ── Floating pill menu ── -->
 <div class="pop-menu" id="popMenu" hidden></div>
 
-<!-- ── Mobile bottom bar + projects sheet ── -->
-<div class="sheet-scrim" id="sheetScrim"></div>
-<div class="sheet" id="projSheet" aria-hidden="true">
-  <div class="sheet-grab"></div>
-  <div id="sheetBody"></div>
-</div>
+<!-- ── Search / jump to ── -->
+<dialog class="jump" id="jump" aria-label="Search or jump to">
+  <div class="jump-box">
+    <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <input id="jumpInput" type="search" autocomplete="off" placeholder="Search tasks, or jump to a list or project" aria-controls="jumpList">
+    <button type="button" class="icon-btn" id="jumpClose" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <div class="jump-list" id="jumpList" role="listbox"></div>
+  <div class="jump-foot">↑↓ to move · Enter to open · Esc to close</div>
+</dialog>
+
+<!-- ── Mobile bottom bar (Menu opens the same sidebar used on desktop) ── -->
 <nav class="bottom-nav" id="bottomNav" aria-label="Main"></nav>
 
 <div class="toast" id="toast"><span id="toastMsg"></span><button id="toastAction" hidden></button></div>
@@ -238,6 +259,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.0/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js"></script>
-<script src="app.js?v=20261130a"></script>
+<script src="quick-add.js?v=20261130c"></script>
+<script src="app.js?v=20261130c"></script>
 </body>
 </html>
