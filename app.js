@@ -356,7 +356,8 @@
     unsubs.push(taskCol().onSnapshot(snap => {
       tasks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       // Critical briefly shipped as a status; it's a priority now
-      tasks.filter(t => t.status === 'critical').forEach(t => {
+      tasks.filter(t => t.status === 'critical' && !migrated.has(t.id)).forEach(t => {
+        migrated.add(t.id);
         const status = t.prevStatus && t.prevStatus !== 'critical' && t.prevStatus !== 'done' ? t.prevStatus : 'todo';
         t.status = status; t.priority = 'critical';
         updateTask(t.id, { status, priority: 'critical' });
@@ -2044,10 +2045,12 @@
     toast(THEME_TITLES[theme]);
   });
 
+  const remindTried = new Set(), migrated = new Set();
   function checkReminders() {
     if (!user) return;
     const now = Date.now();
-    tasks.filter(t => !isDone(t) && t.reminderAt && !t.reminded && t.reminderAt <= now).forEach(t => {
+    tasks.filter(t => !isDone(t) && t.reminderAt && !t.reminded && t.reminderAt <= now && !remindTried.has(t.id)).forEach(t => {
+      remindTried.add(t.id);   // once per session: a rejected write must not retrigger on every snapshot/tick
       updateTask(t.id, { reminded: true });
       const proj = projectOf(t.projectId);
       const body = [t.due ? 'Due ' + fmtDue(t) : '', proj ? proj.name : ''].filter(Boolean).join(' · ');
