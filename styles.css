@@ -494,6 +494,9 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .day-add:focus { border-style: solid; border-color: var(--primary); background: var(--surface); }
 
 /* ── Kanban ── */
+.board-by { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; font-size: 13px; color: var(--muted); }
+.board-by button { padding: 6px 14px; border: 1px solid var(--border-2); border-radius: 999px; background: var(--surface); color: var(--text); cursor: pointer; }
+.board-by button.sel { background: var(--selected); border-color: var(--primary); font-weight: 600; }
 .board { display: flex; gap: 16px; align-items: flex-start; overflow-x: auto; padding-bottom: 12px; }
 .column {
   flex: 1 0 210px; max-width: 340px; background: var(--surface-2); border-radius: var(--radius);

@@ -950,12 +950,26 @@
   function renderBoard(list) {
     if (!list.length && !projects.length) return renderEmpty();
     const v = prefs.view;
-    return `<div class="board">${STATUSES.map(s => {
+    // A project with categories can show them as columns, mirroring the table's groups
+    const hasCats = v.kind === 'project' && catsOf(projectOf(v.id)).length > 0;
+    const byCat = hasCats && prefs.boardBy !== 'status';
+    const picker = hasCats ? `<div class="board-by" role="group" aria-label="Kanban columns">Columns:
+      ${[['category', 'Category'], ['status', 'Status']].map(([id, label]) => {
+        const on = byCat === (id === 'category');
+        return `<button class="${on ? 'sel' : ''}" data-action="board-by" data-by="${id}" aria-pressed="${on}">${label}</button>`;
+      }).join('')}</div>` : '';
+    if (byCat) return picker + `<div class="board">${buildGroups(list).map(g => `
+      <div class="column" ${g.done ? 'data-status="done"' : g.categoryId !== undefined ? `data-category="${esc(g.categoryId)}"` : ''}>
+        <div class="column-head" style="background:${esc(g.color)}"><span>${esc(g.name)}</span><span>${g.tasks.length}</span></div>
+        <div class="column-body">${g.tasks.map(t => renderCard(t, true)).join('')}</div>
+        ${g.canAdd ? `<div class="column-add"><input data-add-project="${g.projectId}" data-add-cat="${esc(g.categoryId)}" placeholder="+ Add task" maxlength="200"></div>` : ''}
+      </div>`).join('')}</div>`;
+    return picker + `<div class="board">${STATUSES.map(s => {
       const col = list.filter(t => (t.status || 'todo') === s.id).sort(s.id === 'done' ? sortDone : sortOpen);
       return `
       <div class="column" data-status="${s.id}">
         <div class="column-head" style="background:${s.color}"><span>${labelHtml(s)}</span><span>${col.length}</span></div>
-        <div class="column-body">${col.map(renderCard).join('')}${s.id === 'done' && hidingDone() ? `<div class="col-hidden">Completed tasks hidden<br><button class="link-btn" data-action="show-done">Show them</button></div>` : ''}</div>
+        <div class="column-body">${col.map(t => renderCard(t)).join('')}${s.id === 'done' && hidingDone() ? `<div class="col-hidden">Completed tasks hidden<br><button class="link-btn" data-action="show-done">Show them</button></div>` : ''}</div>
         ${v.id !== 'completed' || v.kind === 'project' ? `<div class="column-add"><input data-add-status="${s.id}" placeholder="+ Add task" maxlength="200"></div>` : ''}
       </div>`;
     }).join('')}</div>`;
@@ -1063,7 +1077,8 @@
     renderBody();
   }
 
-  function renderCard(t) {
+  function renderCard(t, byCat) {
+    const st = statusOf(t.status);
     const proj = projectOf(t.projectId), pr = priorityOf(t.priority);
     const dueCls = isOverdue(t) ? 'overdue' : t.due === todayStr() && !isDone(t) ? 'today' : '';
     return `
@@ -1074,7 +1089,8 @@
       </div>
       <div class="card-meta">
         ${proj && prefs.view.kind !== 'project' ? `<span>${esc(proj.name)}</span>` : ''}
-        ${categoryOf(t) ? `<span class="t-cat" style="--cc:${esc(categoryOf(t).color)}">${esc(categoryOf(t).name)}</span>` : ''}
+        ${byCat && st.id !== 'todo' && st.id !== 'done' ? `<span class="mini-pill" style="background:${st.color}">${labelHtml(st)}</span>` : ''}
+        ${!byCat && categoryOf(t) ? `<span class="t-cat" style="--cc:${esc(categoryOf(t).color)}">${esc(categoryOf(t).name)}</span>` : ''}
         ${t.due ? `<span class="due-label ${dueCls}">${esc(fmtDue(t))}</span>` : ''}
         ${pr.id ? `<span class="mini-pill" style="background:${pr.color}">${labelHtml(pr)}</span>` : ''}
         ${t.reminderAt && !t.reminded ? `<span title="Reminder ${esc(fmtReminder(t.reminderAt))}">${BELL_ICON}</span>` : ''}
@@ -1309,6 +1325,7 @@
     if (action === 'new-project') return openProjectModal(null);
     if (action === 'new-task') return openDrawer(null);
     if (action === 'show-done') return setHideDone(false);
+    if (action === 'board-by') { prefs.boardBy = actEl.dataset.by; savePrefs(); return renderBody(); }
     if (action === 'cal-prev') return shiftMonth(-1);
     if (action === 'cal-next') return shiftMonth(1);
     if (action === 'cal-today') { calSelected = todayStr(); calMonth = calSelected.slice(0, 7); return renderBody(); }
@@ -1697,7 +1714,12 @@
     const t = tasks.find(x => x.id === dragId);
     dragId = null;
     col.classList.remove('drag-over');
-    if (t && t.status !== col.dataset.status) setStatus(t, col.dataset.status);
+    if (!t) return;
+    const { status, category } = col.dataset;
+    if (status) { if (t.status !== status) setStatus(t, status); return; }
+    if (category === undefined) return;   // sub-project columns aren't drop targets
+    if (isDone(t)) toggleDone(t);
+    updateTask(t.id, { categoryId: category, projectId: prefs.view.id });
   });
 
   /* ── Task drawer ── */
