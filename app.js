@@ -220,6 +220,19 @@
       completedAt: null, createdAt: now, updatedAt: now, order: now
     }, data)).catch(fail);
   }
+  /* Tasks added from Home (the dashboard) land in a "General Tasks" project, created on first use. */
+  const GENERAL_NAME = 'General Tasks';
+  const generalProject = () => projects.find(p => !p.parentId && p.name.trim().toLowerCase() === GENERAL_NAME.toLowerCase()) || null;
+  function ensureGeneralProject() {
+    let p = generalProject();
+    if (p) return p.id;
+    if (!loaded.projects) return null;   // not synced yet: don't risk creating a duplicate
+    const ref = projCol().doc(), now = Date.now();
+    const data = { name: GENERAL_NAME, color: '#579bfc', categories: [], parentId: null, order: now, createdAt: now, updatedAt: now };
+    ref.set(data).catch(e => { projects = orderTree(projects.filter(x => x.id !== ref.id)); render(); fail(e); });
+    projects = orderTree([...projects, { id: ref.id, ...data }]);
+    return ref.id;
+  }
   function updateTask(id, patch) {
     return taskCol().doc(id).update(Object.assign({}, patch, { updatedAt: Date.now() })).catch(fail);
   }
@@ -2157,7 +2170,7 @@
 
   function quickDefaults() {
     const v = prefs.view, today = todayStr();
-    const d = { projectId: v.kind === 'project' ? v.id : null, due: '' };
+    const d = { projectId: v.kind === 'project' ? v.id : isDash(v) ? (generalProject()?.id || null) : null, due: '' };
     if (currentMode() === 'calendar') d.due = calSelected;
     else if (v.kind === 'smart' && (v.id === 'today' || v.id === 'overdue')) d.due = today;
     else if (v.kind === 'smart' && v.id === 'upcoming') d.due = addDays(today, 1);
@@ -2269,6 +2282,7 @@
     const r = quickParse();
     if (!r.title) { renderQuickChips(); qaInput.focus(); return; }
     const data = { title: r.title, projectId: projectOf(r.projectId) ? r.projectId : null };
+    if (!data.projectId && !r.typedProject && isDash(prefs.view)) data.projectId = ensureGeneralProject();
     if (r.due) data.due = r.due;
     if (r.due && r.dueTime) data.dueTime = r.dueTime;
     if (r.priority) data.priority = r.priority;
@@ -2280,7 +2294,7 @@
   });
   $('#qaMore').addEventListener('click', () => {
     const r = quickParse();
-    const preset = { projectId: projectOf(r.projectId) ? r.projectId : null, due: r.due || '', dueTime: r.due ? (r.dueTime || '') : '' };
+    const preset = { projectId: projectOf(r.projectId) ? r.projectId : (!r.typedProject && isDash(prefs.view) ? ensureGeneralProject() : null), due: r.due || '', dueTime: r.due ? (r.dueTime || '') : '' };
     if (r.title) preset.title = r.title;
     if (r.priority) preset.priority = r.priority;
     qaInput.value = ''; qaIgnore = new Set(); renderQuickChips();
