@@ -270,5 +270,6 @@
 <script src="firebase-config.js"></script>
 <script src="quick-add.js?v=20261130e"></script>
 <script src="app.js?v=20261206b"></script>
+<script>if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>
