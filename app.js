@@ -471,6 +471,7 @@
       $('#landing').hidden = true;
       $('#searchWrap').hidden = false;
       $('#backupBtn').hidden = false;
+      $('#settingsBtn').hidden = false;
       chip.hidden = false;
       $('#authUserName').textContent = u.displayName || u.email.split('@')[0];
       const av = $('#authUserAvatar');
@@ -487,6 +488,7 @@
       $('#notifBtn').hidden = true;
       $('#searchWrap').hidden = true;
       $('#backupBtn').hidden = true;
+      $('#settingsBtn').hidden = true;
       $('#app').hidden = true; document.body.classList.remove('is-app', 'side-open');
       $('#loading').hidden = true;
       $('#landing').hidden = false;
@@ -1276,6 +1278,14 @@
   $('#cascadeBtn').addEventListener('click', () => {
     prefs.cascade = !prefs.cascade; savePrefs();
     if (prefs.cascade) cascadeLayout(currentMode(), true);
+    renderHeader();
+  });
+  $('#settingsBtn').addEventListener('click', () => {
+    $('#setCascade').checked = !!prefs.cascade;
+    $('#settingsModal').showModal();
+  });
+  $('#setCascade').addEventListener('change', e => {
+    prefs.cascade = e.target.checked; savePrefs();
     renderHeader();
   });
   function setHideDone(on) {

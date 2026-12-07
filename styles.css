@@ -586,6 +586,9 @@ textarea { height: auto; padding: 10px; resize: vertical; line-height: 1.5; }
   outline: 2px solid transparent; outline-offset: 2px;
 }
 .swatch.sel { outline-color: var(--text); }
+.check-row { display: flex; gap: 12px; align-items: flex-start; margin-top: 18px; cursor: pointer; }
+.check-row input { margin-top: 3px; width: 16px; height: 16px; flex-shrink: 0; }
+.check-row .hint { display: block; margin-top: 4px; color: var(--muted); font-weight: 400; }
 .modal-foot { display: flex; gap: 8px; margin-top: 24px; }
 
 /* ── Pop menu ── */
