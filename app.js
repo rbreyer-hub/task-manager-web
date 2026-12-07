@@ -14,6 +14,7 @@
     { id: 'stuck',   label: 'Stuck',         color: '#e2445c' },
     { id: 'done',    label: 'Done',          color: '#00c875' }
   ];
+  const STATUS_DEFAULTS = STATUSES.map(s => ({ ...s }));
   const PRIORITIES = [
     { id: '',       label: 'None',   color: '' },
     { id: 'low',    label: 'Low',    color: '#579bfc' },
@@ -56,6 +57,7 @@
   let draft = null;          // task being edited in the drawer
   let addingSubFor = null;
   let rowDrag = null;        // in-progress table drag (see "Table row reordering")   // task id whose table row shows an "add subtask" input with no subtasks yet
+  let colDrag = null;        // in-progress Kanban category column drag
   let prefs = loadPrefs();   // { view, mode, collapsed: {}, subsCollapsed: {} }
 
   function loadPrefs() {
@@ -125,7 +127,7 @@
   const indentName = p => '\u00a0\u00a0'.repeat(projDepth(p)) + (projDepth(p) ? '↳ ' : '') + p.name;
   const isDone = t => t.status === 'done';
   const ALERT_ICON = '<span class="alert-mark" aria-hidden="true">!</span>';
-  const labelHtml = o => (o.alert ? ALERT_ICON : '') + o.label;
+  const labelHtml = o => (o.alert ? ALERT_ICON : '') + esc(o.label);
   const subsOf = t => Array.isArray(t.subtasks) ? t.subtasks : [];
   const commentsOf = t => Array.isArray(t.comments) ? t.comments : [];
   const newSubId = () => Math.random().toString(36).slice(2, 10);
@@ -139,6 +141,20 @@
   const userDoc = () => db.collection('users').doc(user.uid);
   const projCol = () => userDoc().collection('projects');
   const taskCol = () => userDoc().collection('tasks');
+  /* Renamed / recolored statuses: { todo: { label, color }, ... }. Ids never change, only how they look. */
+  const statusDoc = () => userDoc().collection('settings').doc('statuses');
+  let customStatuses = {};
+  function applyStatuses(custom) {
+    customStatuses = custom || {};
+    STATUSES.forEach((s, i) => Object.assign(s, STATUS_DEFAULTS[i], customStatuses[s.id]));
+  }
+  function saveStatus(id, patch) {
+    const next = { ...customStatuses };
+    if (patch) next[id] = { ...next[id], ...patch }; else delete next[id];
+    applyStatuses(next);
+    statusDoc().set(next).catch(fail);
+    renderBody();
+  }
 
   function dueMillis(t) {
     if (!t.due) return null;
@@ -367,6 +383,10 @@
   /* ── Subscriptions ── */
   function subscribe() {
     unsubscribe();
+    unsubs.push(statusDoc().onSnapshot(snap => {
+      applyStatuses(snap.data());
+      if (loaded.projects && loaded.tasks) renderBody();
+    }, e => console.error(e)));
     unsubs.push(projCol().orderBy('createdAt').onSnapshot(snap => {
       projects = orderTree(snap.docs.map(d => ({ id: d.id, ...d.data() })));
       loaded.projects = true;
@@ -483,6 +503,7 @@
     } else {
       unsubscribe();
       projects = []; tasks = [];
+      applyStatuses({});
       closeDrawer();
       chip.hidden = true;
       $('#notifBtn').hidden = true;
@@ -750,6 +771,7 @@
   const ADD_ATTRS = ['data-add-sub', 'data-add-project', 'data-add-status', 'data-add-date', 'data-add-category'];
   function renderBody() {
     if (rowDrag) { rowDrag.pendingRender = true; return; }
+    if (colDrag) { colDrag.pendingRender = true; return; }
     const body = $('#mainBody');
     const a = document.activeElement;
     const attr = a && body.contains(a) && ADD_ATTRS.find(n => a.hasAttribute(n));
@@ -947,6 +969,7 @@
     </div>` : ''}`;
   }
 
+  const statusMenuButton = id => `<button class="col-more" data-action="status-menu" data-status-id="${id}" aria-label="Status options">${DOTS_ICON}</button>`;
   function renderBoard(list) {
     if (!list.length && !projects.length) return renderEmpty();
     const v = prefs.view;
@@ -960,7 +983,7 @@
       }).join('')}</div>` : '';
     if (byCat) return picker + `<div class="board">${buildGroups(list).map(g => `
       <div class="column" ${g.done ? 'data-status="done"' : g.categoryId !== undefined ? `data-category="${esc(g.categoryId)}"` : ''}>
-        <div class="column-head" style="background:${esc(g.color)}"><span>${esc(g.name)}</span><span>${g.tasks.length}</span></div>
+        <div class="column-head" style="background:${esc(g.color)}">${g.category && !search ? `<button class="col-grip" data-col-drag aria-label="Drag to reorder ${esc(g.name)} (or use left and right arrow keys)">${GRIP_ICON}</button>` : ''}<span class="col-name">${esc(g.name)}</span><span>${g.tasks.length}</span>${g.category ? `<button class="col-more" data-action="cat-menu" data-cat="${esc(g.categoryId)}" aria-label="Category options">${DOTS_ICON}</button>` : g.done ? statusMenuButton('done') : ''}</div>
         <div class="column-body">${g.tasks.map(t => renderCard(t, true)).join('')}</div>
         ${g.canAdd ? `<div class="column-add"><input data-add-project="${g.projectId}" data-add-cat="${esc(g.categoryId)}" placeholder="+ Add task" maxlength="200"></div>` : ''}
       </div>`).join('')}</div>`;
@@ -968,7 +991,7 @@
       const col = list.filter(t => (t.status || 'todo') === s.id).sort(s.id === 'done' ? sortDone : sortOpen);
       return `
       <div class="column" data-status="${s.id}">
-        <div class="column-head" style="background:${s.color}"><span>${labelHtml(s)}</span><span>${col.length}</span></div>
+        <div class="column-head" style="background:${s.color}"><span class="col-name">${labelHtml(s)}</span><span>${col.length}</span>${statusMenuButton(s.id)}</div>
         <div class="column-body">${col.map(t => renderCard(t)).join('')}${s.id === 'done' && hidingDone() ? `<div class="col-hidden">Completed tasks hidden<br><button class="link-btn" data-action="show-done">Show them</button></div>` : ''}</div>
         ${v.id !== 'completed' || v.kind === 'project' ? `<div class="column-add"><input data-add-status="${s.id}" placeholder="+ Add task" maxlength="200"></div>` : ''}
       </div>`;
@@ -1127,7 +1150,7 @@
 
   /* ── Event wiring ── */
   document.addEventListener('click', e => {
-    if (!$('#popMenu').hidden && !e.target.closest('#popMenu') && !e.target.closest('[data-action="status"],[data-action="priority"],[data-action="due"],[data-action="more"],[data-action="cat-menu"]')) closeMenu();
+    if (!$('#popMenu').hidden && !e.target.closest('#popMenu') && !e.target.closest('[data-action="status"],[data-action="priority"],[data-action="due"],[data-action="more"],[data-action="cat-menu"],[data-action="status-menu"]')) closeMenu();
   });
 
   $('#authSignIn').addEventListener('click', signIn);
@@ -1260,7 +1283,7 @@
     let sx = 0, sy = 0, tracking = false;
     document.addEventListener('touchstart', e => {
       const t = e.touches[0];
-      tracking = e.touches.length === 1 && t.clientX <= 40;
+      tracking = e.touches.length === 1 && t.clientX <= 40 && !e.target.closest('[data-col-drag]');
       sx = t.clientX; sy = t.clientY;
     }, { passive: true });
     document.addEventListener('touchend', e => {
@@ -1338,6 +1361,7 @@
     }
     if (action === 'goto') return setView({ kind: actEl.dataset.kind, id: actEl.dataset.id });
     if (action === 'cat-menu') return openCategoryMenu(actEl);
+    if (action === 'status-menu') return openStatusMenu(actEl);
     if (action === 'toggle-group') {
       const g = actEl.closest('.group'), key = g.dataset.group;
       const now = !g.classList.contains('collapsed');
@@ -1432,11 +1456,12 @@
       <button class="pop-item" data-val="rename">Rename</button>
       <div class="pop-swatches">${PROJECT_COLORS.map(col =>
         `<button class="swatch sm ${col === c.color ? 'sel' : ''}" data-val="color:${col}" style="background:${col}" aria-label="Color ${col}"></button>`).join('')}</div>
-      ${i > 0 ? '<button class="pop-item" data-val="up">Move up</button>' : ''}
-      ${i < cats.length - 1 ? '<button class="pop-item" data-val="down">Move down</button>' : ''}
+      ${i > 0 ? `<button class="pop-item" data-val="up">Move ${btn.closest('.column') ? 'left' : 'up'}</button>` : ''}
+      ${i < cats.length - 1 ? `<button class="pop-item" data-val="down">Move ${btn.closest('.column') ? 'right' : 'down'}</button>` : ''}
       <button class="pop-item danger" data-val="delete">Delete category</button>`, val => {
       const next = cats.map(x => ({ ...x }));
-      if (val === 'rename') return startCategoryRename(btn.closest('.group'), p, c);
+      if (val === 'rename') return startHeaderRename(btn.closest('.group, .column'), c.name, c.color,
+        name => saveCategories(p, catsOf(p).map(x => x.id === c.id ? { ...x, name } : x)));
       if (val.startsWith('color:')) next[i].color = val.slice(6);
       if (val === 'up' || val === 'down') { const j = val === 'up' ? i - 1 : i + 1; [next[i], next[j]] = [next[j], next[i]]; }
       if (val === 'delete') {
@@ -1448,18 +1473,29 @@
       renderBody();
     });
   }
-  function startCategoryRename(groupEl, p, c) {
-    const nameEl = $('.group-name', groupEl);
+  function openStatusMenu(btn) {
+    const s = statusOf(btn.dataset.statusId);
+    openMenu(btn, `
+      <button class="pop-item" data-val="rename">Rename</button>
+      <div class="pop-swatches">${PROJECT_COLORS.map(col =>
+        `<button class="swatch sm ${col === s.color ? 'sel' : ''}" data-val="color:${col}" style="background:${col}" aria-label="Color ${col}"></button>`).join('')}</div>
+      ${customStatuses[s.id] ? '<button class="pop-item" data-val="reset">Reset to default</button>' : ''}`, val => {
+      if (val === 'rename') return startHeaderRename(btn.closest('.column'), s.label, s.color, label => saveStatus(s.id, { label }));
+      saveStatus(s.id, val === 'reset' ? null : { color: val.slice(6) });
+    });
+  }
+  function startHeaderRename(headerOwner, current, color, onSave) {
+    const nameEl = $('.group-name, .col-name', headerOwner);
     const inp = document.createElement('input');
-    inp.className = 'group-name-edit'; inp.value = c.name; inp.maxLength = 60;
-    inp.style.color = c.color;
+    inp.className = 'group-name-edit'; inp.value = current; inp.maxLength = 60;
+    inp.style.color = color;
     nameEl.replaceWith(inp);
     inp.focus(); inp.select();
     let done = false;
     const finish = save => {
       if (done) return; done = true;
       const v = inp.value.trim();
-      if (save && v && v !== c.name) saveCategories(p, catsOf(p).map(x => x.id === c.id ? { ...x, name: v } : x));
+      if (save && v && v !== current) onSave(v);
       renderBody();
     };
     inp.addEventListener('keydown', e => {
@@ -1687,6 +1723,68 @@
     moveTask(t, groupEl, i);
     renderBody();
     $(`.trow.task[data-id="${t.id}"] [data-drag]`, body)?.focus();
+  });
+
+  /* Kanban category reordering: drag a column header. Pointer events, so it works with touch;
+     on touch only the grip starts a drag, which leaves the rest of the header free for swiping. */
+  const catCols = board => $$('.column[data-category]', board).filter(c => c.dataset.category);
+  function saveColumnOrder(board) {
+    const p = projectOf(prefs.view.id);
+    const ids = catCols(board).map(c => c.dataset.category);
+    const cats = catsOf(p), queue = ids.map(id => cats.find(c => c.id === id)).filter(Boolean);
+    const next = cats.map(c => ids.includes(c.id) ? queue.shift() : c);
+    if (next.some((c, i) => c !== cats[i])) saveCategories(p, next);
+  }
+  body.addEventListener('pointerdown', e => {
+    const head = e.target.closest('.column-head');
+    if (!head || !$('[data-col-drag]', head) || e.button !== 0 || colDrag) return;
+    const onGrip = e.target.closest('[data-col-drag]');
+    if (!onGrip && (e.pointerType !== 'mouse' || e.target.closest('button, input'))) return;
+    e.preventDefault();
+    const col = head.parentElement;
+    colDrag = { col, board: col.parentElement, x: e.clientX, pointer: e.pointerId, pendingRender: false };
+    col.classList.add('col-dragging');
+    colDrag.scroller = setInterval(() => {
+      const r = colDrag.board.getBoundingClientRect();
+      const step = colDrag.x < r.left + 50 ? -12 : colDrag.x > r.right - 50 ? 12 : 0;
+      if (step) { colDrag.board.scrollLeft += step; placeColumn(); }
+    }, 16);
+  });
+  function placeColumn() {
+    const { col, board, x } = colDrag;
+    const cols = catCols(board), from = cols.indexOf(col);
+    const to = cols.findIndex(c => { const r = c.getBoundingClientRect(); return x >= r.left && x <= r.right; });
+    if (to < 0 || to === from) return;
+    board.insertBefore(col, to > from ? cols[to].nextSibling : cols[to]);
+  }
+  window.addEventListener('pointermove', e => {
+    if (!colDrag || e.pointerId !== colDrag.pointer) return;
+    colDrag.x = e.clientX;
+    placeColumn();
+  });
+  function endColumnDrag(e) {
+    if (!colDrag || e.pointerId !== colDrag.pointer) return;
+    const { col, board, scroller, pendingRender } = colDrag;
+    clearInterval(scroller);
+    col.classList.remove('col-dragging');
+    colDrag = null;
+    if (e.type === 'pointerup') saveColumnOrder(board);
+    if (pendingRender || e.type !== 'pointerup') renderBody();
+  }
+  window.addEventListener('pointerup', endColumnDrag);
+  window.addEventListener('pointercancel', endColumnDrag);
+  body.addEventListener('keydown', e => {
+    const grip = e.target.closest('[data-col-drag]');
+    const dir = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!grip || !dir) return;
+    e.preventDefault();
+    const col = grip.closest('.column'), board = col.parentElement, id = col.dataset.category;
+    const cols = catCols(board), to = cols[cols.indexOf(col) + dir];
+    if (!to) return;
+    board.insertBefore(col, dir > 0 ? to.nextSibling : to);
+    saveColumnOrder(board);
+    renderBody();
+    $(`.column[data-category="${CSS.escape(id)}"] [data-col-drag]`, body)?.focus();
   });
 
   /* Kanban drag & drop */

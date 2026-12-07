@@ -507,6 +507,14 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
   border-radius: var(--radius) var(--radius) 0 0;
   display: flex; justify-content: space-between;
 }
+.column-head .col-name { flex: 1; min-width: 0; }
+.column-head:has(.col-grip) { cursor: grab; user-select: none; }
+.col-grip { display: grid; place-items: center; flex-shrink: 0; width: 40px; height: 40px; margin: -10px 0 -10px -14px; padding: 0; border: 0; background: none; color: inherit; cursor: grab; touch-action: none; }
+.column-head { align-items: center; gap: 8px; }
+.column-head .col-name { flex: 1; min-width: 0; }
+.column-head .group-name-edit { flex: 1; min-width: 0; }
+.col-more { display: grid; place-items: center; flex-shrink: 0; width: 36px; height: 36px; margin: -8px -10px -8px -4px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.column.col-dragging { opacity: .7; outline: 2px dashed var(--primary); }
 .column-body { padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 60px; }
 .column.drag-over .column-body { background: var(--selected); border-radius: 0 0 var(--radius) var(--radius); }
 .card {
