@@ -692,6 +692,9 @@
     const dash = currentMode() === 'dashboard';
     $('.tabs').hidden = dash;
     $('.toolbar').classList.toggle('dash', dash);
+    const cas = $('#cascadeBtn');
+    cas.hidden = v.kind !== 'project' || projects.length < 2;
+    cas.setAttribute('aria-checked', String(!!prefs.cascade));
     tgl.hidden = dash || (v.kind === 'smart' && v.id === 'completed');
     tgl.setAttribute('aria-checked', String(!!prefs.hideDone));
     $('#hideDoneCount').textContent = prefs.hideDone && doneCount ? doneCount : '';
@@ -1256,9 +1259,25 @@
         p.layout = mode;   // local copy, so the switch is instant
         projCol().doc(p.id).update({ layout: mode }).catch(fail);
       }
+      if (prefs.cascade) cascadeLayout(mode);
     } else { prefs.mode = mode; savePrefs(); }
     renderHeader(); renderBody();
   }));
+  /* "Apply to all projects": push one layout (table / kanban / calendar) onto every project at once. */
+  function cascadeLayout(mode, announce) {
+    const todo = projects.filter(p => (p.layout || 'table') !== mode);
+    if (!todo.length) return;
+    const batch = db.batch();
+    todo.forEach(p => { p.layout = mode; batch.update(projCol().doc(p.id), { layout: mode }); });
+    batch.commit().catch(fail);
+    if (announce) toast(`${LAYOUT_NAMES[mode] || mode} layout applied to ${todo.length} other project${todo.length === 1 ? '' : 's'}`);
+  }
+  const LAYOUT_NAMES = { table: 'Table', board: 'Kanban', calendar: 'Calendar' };
+  $('#cascadeBtn').addEventListener('click', () => {
+    prefs.cascade = !prefs.cascade; savePrefs();
+    if (prefs.cascade) cascadeLayout(currentMode(), true);
+    renderHeader();
+  });
   function setHideDone(on) {
     prefs.hideDone = on; savePrefs();
     renderHeader(); renderBody();
@@ -2054,6 +2073,7 @@
     } else {
       const ref = projCol().doc();
       const data = { name, color: pickedColor, categories, parentId: $('#pParent').value || null, order: Date.now(), createdAt: Date.now(), updatedAt: Date.now() };
+      if (prefs.cascade && ['table', 'board', 'calendar'].includes(prefs.view.kind === 'project' ? currentMode() : '')) data.layout = currentMode();   // new projects follow "Apply to all"; else they open as a table
       ref.set(data).catch(e => { projects = orderTree(projects.filter(p => p.id !== ref.id)); render(); fail(e); });
       // Show it right away; the snapshot listener replaces this with the stored copy
       if (!projectOf(ref.id)) projects = orderTree([...projects, { id: ref.id, ...data }]);
