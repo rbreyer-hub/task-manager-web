@@ -1068,7 +1068,10 @@
     const dueCls = isOverdue(t) ? 'overdue' : t.due === todayStr() && !isDone(t) ? 'today' : '';
     return `
     <div class="card ${isDone(t) ? 'done' : ''}" draggable="true" data-id="${t.id}" data-action="open" style="--card-color:${proj ? esc(proj.color) : 'transparent'}">
-      <div class="card-title">${esc(t.title)}</div>
+      <div class="card-head">
+        <label class="card-check" data-action="card-check"><input type="checkbox" data-action="toggle-done" ${isDone(t) ? 'checked' : ''} aria-label="Mark complete"></label>
+        <div class="card-title">${esc(t.title)}</div>
+      </div>
       <div class="card-meta">
         ${proj && prefs.view.kind !== 'project' ? `<span>${esc(proj.name)}</span>` : ''}
         ${categoryOf(t) ? `<span class="t-cat" style="--cc:${esc(categoryOf(t).color)}">${esc(categoryOf(t).name)}</span>` : ''}

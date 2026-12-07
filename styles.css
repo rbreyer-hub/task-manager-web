@@ -512,7 +512,11 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
   border-left: 4px solid var(--card-color, transparent);
 }
 .card.dragging { opacity: .5; }
-.card-title { font-weight: 600; color: var(--text); margin-bottom: 8px; word-break: break-word; }
+.card-head { display: flex; align-items: flex-start; gap: 2px; margin-bottom: 8px; }
+/* Padding with matching negative margin gives a 40px tap target without moving the layout */
+.card-check { display: grid; place-items: center; flex-shrink: 0; width: 40px; height: 40px; margin: -10px 0 -10px -11px; cursor: pointer; }
+.card-check input { width: 18px; height: 18px; margin: 0; cursor: pointer; }
+.card-title { flex: 1; min-width: 0; font-weight: 600; color: var(--text); word-break: break-word; }
 .card.done .card-title { text-decoration: line-through; color: var(--muted); }
 .card-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
 .mini-pill { color: #fff; border-radius: 10px; padding: 1px 8px; font-weight: 500; }
