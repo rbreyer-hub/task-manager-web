@@ -43,7 +43,6 @@
     --danger:     #ff7b8f;
     --overdue:    #ff7b8f;
     --card:       #252a4f;
-    --card:       #252a4f;
   --check-border: #b4bffc;
     --check-bg:   rgba(180, 191, 252, 0.10);
     --check-on:   #8ef0b8;
@@ -67,6 +66,7 @@
   --primary-hv: #4d9fff;
   --danger:     #ff7b8f;
   --overdue:    #ff7b8f;
+  --card:       #252a4f;
   --check-border: #b4bffc;
   --check-bg:   rgba(180, 191, 252, 0.10);
   --check-on:   #8ef0b8;
