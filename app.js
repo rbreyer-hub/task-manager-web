@@ -747,6 +747,7 @@
   function currentMode() {
     const v = prefs.view;
     if (isDash(v) && !search) return 'dashboard';
+    if (v.kind === 'project' && isParent(v.id) && !search) return 'parent';   // links to children, no task lists
     return v.kind === 'project' ? (projectOf(v.id)?.layout || 'table') : prefs.mode;
   }
 
@@ -838,7 +839,8 @@
     const scope = currentMode() === 'calendar' ? calendarTasks({ withDone: true }) : list;
     const doneCount = scope.filter(isDone).length;
     const tgl = $('#hideDoneBtn');
-    const dash = currentMode() === 'dashboard';
+    const parentPage = currentMode() === 'parent';
+    const dash = currentMode() === 'dashboard' || parentPage;   // neither has layouts or filters
     $('.tabs').hidden = dash;
     $('.toolbar').classList.toggle('dash', dash);
     const cas = $('#cascadeBtn');
@@ -856,7 +858,9 @@
       all: 'Every task across all projects',
       completed: 'Finished tasks, most recent first'
     };
-    $('#mainSub').textContent = p
+    $('#mainSub').textContent = parentPage
+      ? `${childrenOf(p.id).length} child project${childrenOf(p.id).length === 1 ? '' : 's'}`
+      : p
       ? `${open} open · ${list.length - open} completed`
       : currentMode() === 'calendar' ? 'Every task with a due date. Click a day to see what\'s due.' : subs[v.id];
     $$('.tab').forEach(tb => tb.classList.toggle('active', tb.dataset.mode === currentMode()));
@@ -876,7 +880,7 @@
     // Sub-projects one tap away
     const kids = p ? childrenOf(p.id) : [];
     const chips = $('#subChips');
-    chips.hidden = !p;
+    chips.hidden = !p || parentPage;   // a parent page lists its children in the body
     if (p) {
       const pc = projCounts(tasks.filter(t => !isDone(t)));
       chips.innerHTML = kids.map(k => `<button class="sub-chip" data-action="goto" data-kind="project" data-id="${k.id}">
@@ -912,6 +916,7 @@
   }
   function renderBodyInner(body) {
     if (currentMode() === 'dashboard') { body.innerHTML = renderDashboard(); return; }
+    if (currentMode() === 'parent') { body.innerHTML = renderParent(projectOf(prefs.view.id)); return; }
     const list = viewTasks();
     if (currentMode() === 'board') { body.innerHTML = renderBoard(list); return; }
     if (currentMode() === 'calendar') { body.innerHTML = renderCalendar(); return; }
@@ -929,6 +934,20 @@
     body.innerHTML = html.join('');
   }
 
+
+  /* A parent project's page: just its child projects */
+  function renderParent(p) {
+    const pc = projCounts(tasks.filter(t => !isDone(t)));
+    return `<div class="metrics">${childrenOf(p.id).map(k => `
+      <button class="metric" data-action="goto" data-kind="project" data-id="${k.id}">
+        <span class="metric-n">${pc[k.id] || 0}</span>
+        <span class="metric-l"><span class="proj-dot" style="background:${esc(k.color)}"></span> ${esc(k.name)}</span>
+      </button>`).join('')}
+      <button class="metric" data-action="add-subproject" data-id="${p.id}">
+        <span class="metric-n">+</span><span class="metric-l">Sub-project</span>
+      </button>
+    </div>`;
+  }
 
   /* ── Dashboard (home) ── */
   function renderDashboard() {
@@ -1486,6 +1505,7 @@
       return;
     }
     if (action === 'goto') return setView({ kind: actEl.dataset.kind, id: actEl.dataset.id });
+    if (action === 'add-subproject') return openProjectModal(null, actEl.dataset.id);
     if (action === 'cat-menu') return openCategoryMenu(actEl);
     if (action === 'status-menu') return openStatusMenu(actEl);
     if (action === 'toggle-group') {
