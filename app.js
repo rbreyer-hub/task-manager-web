@@ -133,7 +133,7 @@
     while (id && !seen.has(id) && isParent(id)) { seen.add(id); id = childrenOf(id)[0].id; }
     return id;
   }
-  const uncatOf = p => catsOf(p).find(c => c.name.trim().toLowerCase() === 'uncategorized') || null;
+  const uncatOf = p => catsOf(p).find(c => c.id === 'uncat' || c.name.trim().toLowerCase() === 'uncategorized') || null;
   const newUncat = () => ({ id: 'uncat', name: 'Uncategorized', color: UNCAT_COLOR });
   /* Id of the project's "Uncategorized" category, adding one at the top if it has none */
   function ensureUncat(id) {
@@ -481,6 +481,21 @@
     } catch (e) { conversion = 'failed'; fail(e); }   // tries again on the next load
   }
 
+  /* Renaming the built-in "Uncategorized" group makes it a real category (id 'uncat') holding the
+     unfiled tasks; new unfiled tasks keep landing in it under its new name. */
+  function nameUncategorized(p, name) {
+    if (name.trim().toLowerCase() === 'uncategorized' || uncatOf(p)) return;
+    const loose = tasks.filter(t => t.projectId === p.id && !catsOf(p).some(c => c.id === t.categoryId));
+    saveCategories(p, [{ ...newUncat(), name }, ...catsOf(p)]);
+    const now = Date.now();
+    loose.forEach(t => {   // one write each: a task deleted on another device mustn't block the rest
+      t.categoryId = 'uncat';
+      taskCol().doc(t.id).update({ categoryId: 'uncat', updatedAt: now }).catch(e => { if (e.code !== 'not-found') fail(e); });
+    });
+    saveTaskCache();
+    renderBody();
+  }
+
   /* Keep reminder in sync when the due date changes inline */
   function setDue(t, due) {
     const patch = { due };
@@ -717,7 +732,7 @@
       const groups = [];
       // Without categories the project is one "To do" list; with them, unfiled tasks sit on top
       if (!cats.length || loose.length) groups.push({ key: `p:${p.id}:open`, name: cats.length ? 'Uncategorized' : 'To do', color: cats.length ? UNCAT_COLOR : p.color,
-        projectId: p.id, categoryId: '', tasks: loose, canAdd: true, reorder: !search });
+        projectId: p.id, categoryId: '', tasks: loose, canAdd: true, reorder: !search, renamable: cats.length > 0 });
       cats.forEach(c => {
         const ct = open.filter(t => t.categoryId === c.id || (c === unc && !filed(t)));
         if (search && !ct.length) return;
@@ -1032,7 +1047,7 @@
         <button class="group-toggle" data-action="toggle-group" style="color:${esc(g.color)}" aria-label="Collapse group">${CARET_ICON}</button>
         <button class="group-name ${g.link ? 'link' : ''}" ${g.link ? `data-project="${g.projectId}"` : ''} style="color:${esc(g.color)}">${esc(g.name)}</button>
         <span class="group-count">${total} ${total === 1 ? 'task' : 'tasks'}</span>
-        ${g.category ? `<button class="icon-btn sm group-more" data-action="cat-menu" data-cat="${esc(g.categoryId)}" aria-label="Category options">${DOTS_ICON}</button>` : ''}
+        ${g.category ? `<button class="icon-btn sm group-more" data-action="cat-menu" data-cat="${esc(g.categoryId)}" aria-label="Category options">${DOTS_ICON}</button>` : g.renamable ? `<button class="icon-btn sm group-more" data-action="cat-menu" data-cat="" aria-label="Category options">${DOTS_ICON}</button>` : ''}
       </div>
       <div class="table-scroll"><div class="table">
         <div class="trow thead">
@@ -1128,7 +1143,7 @@
       }).join('')}</div>` : '';
     if (byCat) return picker + `<div class="board">${buildGroups(list).map(g => `
       <div class="column" ${g.done ? 'data-status="done"' : g.categoryId !== undefined ? `data-category="${esc(g.categoryId)}"` : ''}>
-        <div class="column-head" style="background:${esc(g.color)}">${g.category && !search ? `<button class="col-grip" data-col-drag aria-label="Drag to reorder ${esc(g.name)} (or use left and right arrow keys)">${GRIP_ICON}</button>` : ''}<span class="col-name">${esc(g.name)}</span><span>${g.tasks.length}</span>${g.category ? `<button class="col-more" data-action="cat-menu" data-cat="${esc(g.categoryId)}" aria-label="Category options">${DOTS_ICON}</button>` : g.done ? statusMenuButton('done') : ''}</div>
+        <div class="column-head" style="background:${esc(g.color)}">${g.category && !search ? `<button class="col-grip" data-col-drag aria-label="Drag to reorder ${esc(g.name)} (or use left and right arrow keys)">${GRIP_ICON}</button>` : ''}<span class="col-name">${esc(g.name)}</span><span>${g.tasks.length}</span>${g.category ? `<button class="col-more" data-action="cat-menu" data-cat="${esc(g.categoryId)}" aria-label="Category options">${DOTS_ICON}</button>` : g.renamable ? `<button class="col-more" data-action="cat-menu" data-cat="" aria-label="Category options">${DOTS_ICON}</button>` : g.done ? statusMenuButton('done') : ''}</div>
         <div class="column-body">${g.tasks.map(t => renderCard(t, true)).join('')}</div>
         ${g.canAdd ? `<div class="column-add"><input data-add-project="${g.projectId}" data-add-cat="${esc(g.categoryId)}" placeholder="+ Add task" maxlength="200"></div>` : ''}
       </div>`).join('')}</div>`;
@@ -1595,6 +1610,8 @@
   /* Category group menu: rename, color, reorder, delete */
   function openCategoryMenu(btn) {
     const p = projectOf(prefs.view.id), cats = catsOf(p);
+    if (p && btn.dataset.cat === '') return openMenu(btn, '<button class="pop-item" data-val="rename">Rename</button>', () =>
+      startHeaderRename(btn.closest('.group, .column'), 'Uncategorized', UNCAT_COLOR, name => nameUncategorized(p, name)));
     const i = cats.findIndex(c => c.id === btn.dataset.cat);
     if (!p || i < 0) return;
     const c = cats[i];
