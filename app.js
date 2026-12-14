@@ -58,6 +58,7 @@
   let addingSubFor = null;
   let rowDrag = null;        // in-progress table drag (see "Table row reordering")   // task id whose table row shows an "add subtask" input with no subtasks yet
   let colDrag = null;        // in-progress Kanban category column drag
+  let conversion = '';       // categories → child projects: '', 'busy', 'done' or 'failed'
   let synced = { projects: false, tasks: false };   // true once the server has confirmed what we hold
   let prefs = loadPrefs();   // { view, mode, collapsed: {}, subsCollapsed: {} }
 
@@ -131,6 +132,19 @@
     const seen = new Set();
     while (id && !seen.has(id) && isParent(id)) { seen.add(id); id = childrenOf(id)[0].id; }
     return id;
+  }
+  const uncatOf = p => catsOf(p).find(c => c.name.trim().toLowerCase() === 'uncategorized') || null;
+  const newUncat = () => ({ id: 'uncat', name: 'Uncategorized', color: UNCAT_COLOR });
+  /* Id of the project's "Uncategorized" category, adding one at the top if it has none */
+  function ensureUncat(id) {
+    const p = projectOf(id);
+    let c = uncatOf(p);
+    if (!c) {
+      c = newUncat();
+      p.categories = [c, ...catsOf(p)];
+      projCol().doc(p.id).update({ categories: p.categories, updatedAt: Date.now() }).catch(fail);
+    }
+    return c.id;
   }
   /* A task patch re-aimed at a sub-project if it points at a parent; the parent's category doesn't apply there */
   const toLeaf = data => data.projectId && isParent(data.projectId) ? { ...data, projectId: leafOf(data.projectId), categoryId: '' } : data;
@@ -238,13 +252,16 @@
   /* ── Firestore writes ── */
   function fail(e) { console.error(e); toast('Couldn\'t save: ' + (e.code || e.message)); }
 
+  /* A new task in a child project with no category of its own goes under "Uncategorized" */
+  const fileInChild = data => projectOf(data.projectId)?.parentId && !data.categoryId
+    ? { ...data, categoryId: ensureUncat(data.projectId) } : data;
   function createTask(data) {
     const now = Date.now();
     return taskCol().add(Object.assign({
       title: '', notes: '', projectId: null, categoryId: '', status: 'todo', priority: '',
       due: '', dueTime: '', reminderMode: 'none', reminderAt: null, reminded: false,
       completedAt: null, createdAt: now, updatedAt: now, order: now
-    }, toLeaf(data))).catch(fail);
+    }, fileInChild(toLeaf(data)))).catch(fail);
   }
   /* Tasks added from Home (the dashboard) land in a "General Tasks" project, created on first use. */
   const GENERAL_NAME = 'General Tasks';
@@ -386,15 +403,16 @@
      `movedFrom` records where it came from. */
   let sweepFailed = false;
   function sweepParentTasks() {
-    if (sweepFailed || !synced.projects || !synced.tasks) return;
+    if (sweepFailed || conversion !== 'done' || !synced.projects || !synced.tasks) return;
     const stuck = tasks.filter(t => projectOf(t.projectId) && isParent(t.projectId));
     if (!stuck.length) return;
     const now = Date.now(), newCats = new Set();
     const failed = e => { if (e.code !== 'not-found') { sweepFailed = true; fail(e); } };
     const moves = stuck.map(t => {
       const to = projectOf(leafOf(t.projectId)), cat = categoryOf(t);
-      let categoryId = '';
-      if (cat) {
+      let categoryId;
+      if (!cat) categoryId = ensureUncat(to.id);
+      else {
         let match = catsOf(to).find(c => c.name.trim().toLowerCase() === cat.name.trim().toLowerCase());
         if (!match) { match = { ...cat }; to.categories = [...catsOf(to), match]; newCats.add(to); }
         categoryId = match.id;
@@ -407,6 +425,68 @@
     moves.forEach(([id, patch]) => taskCol().doc(id).update(patch).catch(failed));
     saveTaskCache();
     toast(`Moved ${moves.length} task${moves.length === 1 ? '' : 's'} from parent projects into sub-projects`, { duration: 5000 });
+  }
+
+  /* One-time conversion (user's choice, Dec 2026): every category becomes a child project of its project,
+     and its tasks go with it. Tasks with no category go to the first child, under "Uncategorized".
+     A flag in settings/migrations stops it running again, so categories made later stay categories.
+     Ids are derived from the old ones, so an interrupted run can simply be repeated. */
+  async function convertCategories() {
+    if (conversion || !synced.projects || !synced.tasks) return;
+    conversion = 'busy';
+    const uid = user.uid, gen = syncGen, flag = userDoc().collection('settings').doc('migrations');
+    const stale = () => gen !== syncGen || !user || user.uid !== uid;
+    try {
+      const seen = await flag.get({ source: 'server' });
+      if (stale()) return;
+      if (seen.data()?.categoriesToProjects) { conversion = 'done'; render(); return; }
+      const now = Date.now();
+      const parents = projects.filter(p => !p.fromCategory && catsOf(p).some(c => c.id !== 'uncat'));
+      if (parents.length) {   // keep the old arrangement on this device, just in case
+        try { localStorage.setItem('taskBoard.beforeChildProjects.' + uid, JSON.stringify({ at: now, projects, tasks })); } catch (_) {}
+      }
+      const batch = db.batch(), moves = [], added = [];
+      parents.forEach(p => {
+        const existing = childrenOf(p.id).filter(k => !k.id.startsWith(p.id + '_'));
+        const start = existing.reduce((m, k) => Math.max(m, (k.order ?? 0) + 1), 0);
+        const kids = catsOf(p).map((c, i) => ({
+          id: `${p.id}_${c.id}`, name: c.name, color: c.color, parentId: p.id, categories: [], fromCategory: true,
+          order: start + i, createdAt: now + i, updatedAt: now, ...(p.layout ? { layout: p.layout } : {})
+        }));
+        const first = existing[0] || kids[0];
+        const mine = tasks.filter(t => t.projectId === p.id);
+        const byCat = t => kids.find(k => k.id === `${p.id}_${t.categoryId}`);
+        if (mine.some(t => !byCat(t)) && !uncatOf(first)) {
+          first.categories = [newUncat(), ...catsOf(first)];
+          if (existing.length) batch.update(projCol().doc(first.id), { categories: first.categories, updatedAt: now });
+        }
+        mine.forEach(t => {
+          const kid = byCat(t);
+          moves.push([t, { projectId: (kid || first).id, categoryId: kid ? '' : uncatOf(first).id,
+            movedFrom: p.id, movedFromCategory: t.categoryId || '', updatedAt: now }]);
+        });
+        kids.forEach(({ id, ...data }) => batch.set(projCol().doc(id), data));
+        added.push(...kids);
+      });
+      if (parents.length) {
+        await batch.commit();
+        await Promise.all(moves.map(([t, patch]) => taskCol().doc(t.id).update(patch)
+          .catch(e => { if (e.code !== 'not-found') throw e; })));   // deleted on another device
+      }
+      const finish = db.batch();
+      parents.forEach(p => finish.update(projCol().doc(p.id), { categories: [], formerCategories: catsOf(p), updatedAt: now }));
+      finish.set(flag, { categoriesToProjects: now }, { merge: true });
+      await finish.commit();
+      if (stale()) return;
+      conversion = 'done';
+      moves.forEach(([t, patch]) => Object.assign(taskMap.get(t.id) || {}, patch));
+      setTasksLocal(); saveTaskCache();
+      const gone = new Set(parents.map(p => p.id));
+      projects = orderTree([...projects.filter(p => !added.some(k => k.id === p.id)), ...added]
+        .map(p => gone.has(p.id) ? { ...p, categories: [] } : p));
+      render();
+      if (added.length) toast(`Turned ${added.length} categories into child projects and moved ${moves.length} tasks`, { duration: 8000 });
+    } catch (e) { conversion = 'failed'; fail(e); }   // tries again on the next load
   }
 
   /* Keep reminder in sync when the due date changes inline */
@@ -511,6 +591,7 @@
     loaded = { projects: false, tasks: false };
     synced = { projects: false, tasks: false };
     sweepFailed = false;
+    conversion = '';
   }
   function onData() {
     if (!loaded.projects || !loaded.tasks) return;
@@ -639,13 +720,14 @@
       }
       const open = list.filter(t => !isDone(t) && t.projectId === p.id).sort(sortManual);
       const filed = t => cats.some(c => c.id === t.categoryId);
-      const loose = open.filter(t => !filed(t));
+      const unc = uncatOf(p);   // a real "Uncategorized" category takes the unfiled tasks too
+      const loose = unc ? [] : open.filter(t => !filed(t));
       const groups = [];
       // Without categories the project is one "To do" list; with them, unfiled tasks sit on top
       if (!cats.length || loose.length) groups.push({ key: `p:${p.id}:open`, name: cats.length ? 'Uncategorized' : 'To do', color: cats.length ? UNCAT_COLOR : p.color,
         projectId: p.id, categoryId: '', tasks: loose, canAdd: true, reorder: !search });
       cats.forEach(c => {
-        const ct = open.filter(t => t.categoryId === c.id);
+        const ct = open.filter(t => t.categoryId === c.id || (c === unc && !filed(t)));
         if (search && !ct.length) return;
         groups.push({ key: `p:${p.id}:c:${c.id}`, name: c.name, color: c.color, projectId: p.id, categoryId: c.id, category: true, tasks: ct, canAdd: true, reorder: !search });
       });
@@ -679,6 +761,7 @@
   /* ── Render ── */
   function render() {
     if (prefs.view.kind === 'project' && !projectOf(prefs.view.id)) prefs.view = { kind: 'smart', id: 'dashboard' };
+    convertCategories();
     sweepParentTasks();
     renderSidebar();
     renderHeader();
@@ -1984,10 +2067,11 @@
     $('#fCategoryRow').hidden = sel.hidden = !p;
     if (!p) { sel.innerHTML = ''; return; }
     const cats = catsOf(p);
-    sel.innerHTML = `<option value="">${cats.length ? 'Uncategorized' : 'No category'}</option>` +
+    const unc = uncatOf(p);
+    sel.innerHTML = (unc ? '' : `<option value="">${cats.length ? 'Uncategorized' : 'No category'}</option>`) +
       cats.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('') +
       `<option value="__new">+ New category…</option>`;
-    sel.value = cats.some(c => c.id === selected) ? selected : '';
+    sel.value = cats.some(c => c.id === selected) ? selected : unc?.id || '';
     sel.dataset.prev = sel.value;
   }
   $('#fProject').addEventListener('change', () => renderCategorySelect(''));
@@ -2224,6 +2308,8 @@
     $('#pParent').value = pp && projectOf(pp) ? pp : '';
     pickedColor = p ? p.color : PROJECT_COLORS[projects.length % PROJECT_COLORS.length];
     modalCats = catsOf(p).map(c => ({ ...c }));
+    const holdsNone = !!p && isParent(p.id);   // parent projects have no tasks, so no categories either
+    [$('#pCats'), $('#pCats').previousElementSibling, $('#pCatAdd')].forEach(el => { el.hidden = holdsNone; });
     $('#pCatAdd').value = '';
     renderSwatches();
     renderModalCats();
