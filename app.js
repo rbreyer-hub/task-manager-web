@@ -58,7 +58,7 @@
   let addingSubFor = null;
   let rowDrag = null;        // in-progress table drag (see "Table row reordering")   // task id whose table row shows an "add subtask" input with no subtasks yet
   let colDrag = null;        // in-progress Kanban category column drag
-  let conversion = '';       // categories → child projects: '', 'busy', 'done' or 'failed'
+  let conversion = '';       // restoring categories: '', 'busy', 'done' or 'failed'
   let synced = { projects: false, tasks: false };   // true once the server has confirmed what we hold
   let prefs = loadPrefs();   // { view, mode, collapsed: {}, subsCollapsed: {} }
 
@@ -427,65 +427,57 @@
     toast(`Moved ${moves.length} task${moves.length === 1 ? '' : 's'} from parent projects into sub-projects`, { duration: 5000 });
   }
 
-  /* One-time conversion (user's choice, Dec 2026): every category becomes a child project of its project,
-     and its tasks go with it. Tasks with no category go to the first child, under "Uncategorized".
-     A flag in settings/migrations stops it running again, so categories made later stay categories.
-     Ids are derived from the old ones, so an interrupted run can simply be repeated. */
-  async function convertCategories() {
+  /* Undo of the short-lived "categories become child projects" conversion (Dec 2026), which wasn't wanted.
+     Removes the projects it made (`fromCategory`), puts their tasks and the old categories back, and does
+     nothing once none are left. It also leaves the old flag set, so a stale tab can't convert again.
+     Projects are deleted last, so an interrupted run is simply repeated. */
+  async function restoreCategories() {
     if (conversion || !synced.projects || !synced.tasks) return;
+    const made = projects.filter(p => p.fromCategory);
     conversion = 'busy';
-    const uid = user.uid, gen = syncGen, flag = userDoc().collection('settings').doc('migrations');
-    const stale = () => gen !== syncGen || !user || user.uid !== uid;
+    const gen = syncGen, now = Date.now(), flag = userDoc().collection('settings').doc('migrations');
     try {
-      const seen = await flag.get({ source: 'server' });
-      if (stale()) return;
-      if (seen.data()?.categoriesToProjects) { conversion = 'done'; render(); return; }
-      const now = Date.now();
-      const parents = projects.filter(p => !p.fromCategory && catsOf(p).some(c => c.id !== 'uncat'));
-      if (parents.length) {   // keep the old arrangement on this device, just in case
-        try { localStorage.setItem('taskBoard.beforeChildProjects.' + uid, JSON.stringify({ at: now, projects, tasks })); } catch (_) {}
-      }
-      const batch = db.batch(), moves = [], added = [];
-      parents.forEach(p => {
-        const existing = childrenOf(p.id).filter(k => !k.id.startsWith(p.id + '_'));
-        const start = existing.reduce((m, k) => Math.max(m, (k.order ?? 0) + 1), 0);
-        const kids = catsOf(p).map((c, i) => ({
-          id: `${p.id}_${c.id}`, name: c.name, color: c.color, parentId: p.id, categories: [], fromCategory: true,
-          order: start + i, createdAt: now + i, updatedAt: now, ...(p.layout ? { layout: p.layout } : {})
-        }));
-        const first = existing[0] || kids[0];
-        const mine = tasks.filter(t => t.projectId === p.id);
-        const byCat = t => kids.find(k => k.id === `${p.id}_${t.categoryId}`);
-        if (mine.some(t => !byCat(t)) && !uncatOf(first)) {
-          first.categories = [newUncat(), ...catsOf(first)];
-          if (existing.length) batch.update(projCol().doc(first.id), { categories: first.categories, updatedAt: now });
-        }
-        mine.forEach(t => {
-          const kid = byCat(t);
-          moves.push([t, { projectId: (kid || first).id, categoryId: kid ? '' : uncatOf(first).id,
-            movedFrom: p.id, movedFromCategory: t.categoryId || '', updatedAt: now }]);
-        });
-        kids.forEach(({ id, ...data }) => batch.set(projCol().doc(id), data));
-        added.push(...kids);
+      const madeIds = new Set(made.map(p => p.id));
+      const owners = projects.filter(p => p.formerCategories);
+      const batch = db.batch();
+      owners.forEach(p => {
+        const cats = [...p.formerCategories, ...catsOf(p).filter(c => !p.formerCategories.some(o => o.id === c.id))];
+        batch.update(projCol().doc(p.id), { categories: cats, formerCategories: null, updatedAt: now });
+        p.categories = cats; p.formerCategories = null;
       });
-      if (parents.length) {
-        await batch.commit();
-        await Promise.all(moves.map(([t, patch]) => taskCol().doc(t.id).update(patch)
-          .catch(e => { if (e.code !== 'not-found') throw e; })));   // deleted on another device
+      batch.set(flag, { categoriesToProjects: now }, { merge: true });
+      await batch.commit();
+
+      const moves = [];
+      tasks.forEach(t => {
+        const kid = made.find(k => k.id === t.projectId), moved = typeof t.movedFromCategory === 'string';
+        let patch = null;
+        if (moved && (kid || projectOf(t.projectId)?.parentId === t.movedFrom)) patch = { projectId: t.movedFrom, categoryId: t.movedFromCategory };
+        else if (kid) patch = { projectId: kid.parentId, categoryId: kid.id.slice(kid.parentId.length + 1) };   // added since
+        else if (made.length && t.categoryId === 'uncat') patch = { categoryId: '' };
+        if (patch) moves.push([t, { ...patch, movedFromCategory: null, updatedAt: now }]);
+      });
+      await Promise.all(moves.map(([t, patch]) => taskCol().doc(t.id).update(patch)
+        .catch(e => { if (e.code !== 'not-found') throw e; })));   // deleted on another device
+
+      if (made.length) {
+        const clean = db.batch();
+        projects.filter(p => !madeIds.has(p.id)).forEach(p => {
+          const patch = {};
+          if (catsOf(p).some(c => c.id === 'uncat')) patch.categories = catsOf(p).filter(c => c.id !== 'uncat');
+          if (madeIds.has(p.parentId)) patch.parentId = projectOf(p.parentId).parentId;
+          if (Object.keys(patch).length) { clean.update(projCol().doc(p.id), { ...patch, updatedAt: now }); Object.assign(p, patch); }
+        });
+        made.forEach(p => clean.delete(projCol().doc(p.id)));
+        await clean.commit();
       }
-      const finish = db.batch();
-      parents.forEach(p => finish.update(projCol().doc(p.id), { categories: [], formerCategories: catsOf(p), updatedAt: now }));
-      finish.set(flag, { categoriesToProjects: now }, { merge: true });
-      await finish.commit();
-      if (stale()) return;
-      conversion = 'done';
+      if (gen !== syncGen) return;
       moves.forEach(([t, patch]) => Object.assign(taskMap.get(t.id) || {}, patch));
       setTasksLocal(); saveTaskCache();
-      const gone = new Set(parents.map(p => p.id));
-      projects = orderTree([...projects.filter(p => !added.some(k => k.id === p.id)), ...added]
-        .map(p => gone.has(p.id) ? { ...p, categories: [] } : p));
+      projects = orderTree(projects.filter(p => !madeIds.has(p.id)));
+      conversion = 'done';
       render();
-      if (added.length) toast(`Turned ${added.length} categories into child projects and moved ${moves.length} tasks`, { duration: 8000 });
+      if (made.length) toast('Your categories are back the way they were', { duration: 8000 });
     } catch (e) { conversion = 'failed'; fail(e); }   // tries again on the next load
   }
 
@@ -761,7 +753,7 @@
   /* ── Render ── */
   function render() {
     if (prefs.view.kind === 'project' && !projectOf(prefs.view.id)) prefs.view = { kind: 'smart', id: 'dashboard' };
-    convertCategories();
+    restoreCategories();
     sweepParentTasks();
     renderSidebar();
     renderHeader();
