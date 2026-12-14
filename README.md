@@ -17,6 +17,7 @@ Vanilla JS, no build step. Data syncs through Firebase (Google sign-in + Firesto
 - **Editing:** click a task to open the side panel; edit or delete projects with the pencil next to the project title
 - **Reminders:** browser notifications (click the bell in the top bar to allow them) plus an in-app toast. They fire while the app is open in any tab; reminders missed while it was closed fire the next time you open it.
 - **Hide completed:** toolbar switch hides finished tasks in Table, Kanban and Calendar (remembered per browser; the Completed view ignores it).
+- **Move between projects:** on a computer, drag a task (the ⋮⋮ handle on a table row, or a Kanban card) onto a project in the sidebar. Undo is offered. On phones, change Project in the task panel.
 - **Reorder:** drag the ⋮⋮ handle on a table row (mouse or touch), or focus it and use the arrow keys. Works in project views and All tasks; in All tasks, dropping into another project's group moves the task there. Today/Upcoming/Overdue stay sorted by due date.
 - **Shortcuts:** `N` quick add · `Shift+N` full task form · `Ctrl+K` / `⌘K` or `/` search
 

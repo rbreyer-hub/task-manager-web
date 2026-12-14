@@ -915,6 +915,13 @@
   /* Snapshots re-render the body while someone may be typing in an add box;
      put the caret back where it was so rapid entry keeps working. */
   const ADD_ATTRS = ['data-add-sub', 'data-add-project', 'data-add-status', 'data-add-date', 'data-add-category'];
+  /* Redrawing replaces the scrolling boxes, so without this a phone swiped to another Kanban column
+     (or across a wide table) snaps back to the start when a task is ticked off. */
+  const scrollKey = el => el.matches('.board') ? 'board'
+    : el.matches('.column-body') ? 'col:' + (el.parentElement.dataset.status ?? el.parentElement.dataset.category)
+    : 'table:' + el.closest('.group')?.dataset.group;
+  const scrollBoxes = body => $$('.board, .column-body, .table-scroll', body);
+  let drawnView = '';
   function renderBody() {
     if (rowDrag) { rowDrag.pendingRender = true; return; }
     if (colDrag) { colDrag.pendingRender = true; return; }
@@ -923,11 +930,17 @@
     const attr = a && body.contains(a) && ADD_ATTRS.find(n => a.hasAttribute(n));
     const keep = attr && { sel: `[${attr}="${CSS.escape(a.getAttribute(attr))}"]` + (a.hasAttribute('data-add-cat') ? `[data-add-cat="${CSS.escape(a.dataset.addCat)}"]` : ''), value: a.value, pos: a.selectionStart };
     const handleOf = a && body.contains(a) && a.matches('[data-drag]') && a.closest('.trow.task')?.dataset.id;
+    const view = `${prefs.view.kind}:${prefs.view.id}:${currentMode()}`;
+    const same = view === drawnView, pageY = window.scrollY;
+    const spots = new Map(same ? scrollBoxes(body).map(el => [scrollKey(el), [el.scrollLeft, el.scrollTop]]) : []);
     renderBodyInner(body);
-    if (handleOf) $(`.trow.task[data-id="${handleOf}"] [data-drag]`, body)?.focus();
+    drawnView = view;
+    scrollBoxes(body).forEach(el => { const at = spots.get(scrollKey(el)); if (at) [el.scrollLeft, el.scrollTop] = at; });
+    if (same && window.scrollY !== pageY) window.scrollTo(window.scrollX, pageY);
+    if (handleOf) $(`.trow.task[data-id="${handleOf}"] [data-drag]`, body)?.focus({ preventScroll: true });
     if (keep) {
       const el = $(keep.sel, body);
-      if (el) { el.value = keep.value; el.focus(); el.setSelectionRange(keep.pos, keep.pos); }
+      if (el) { el.value = keep.value; el.focus({ preventScroll: true }); el.setSelectionRange(keep.pos, keep.pos); }
     }
   }
   function renderBodyInner(body) {
@@ -1083,7 +1096,7 @@
     <div class="trow task ${isDone(t) ? 'done' : ''} ${subsOpen ? 'subs-open' : ''}" data-id="${t.id}">
       <div class="bar" style="background:${esc(g.color)}"></div>
       <div class="c-check">
-        ${g.reorder && !isDone(t) ? `<button class="drag-handle" data-drag aria-label="Drag to reorder (or focus and use arrow keys)" title="Drag to reorder">${GRIP_ICON}</button>` : '<span class="drag-spacer"></span>'}
+        ${!isDone(t) ? `<button class="drag-handle" data-drag aria-label="${g.reorder ? 'Drag to reorder or onto a project (or focus and use arrow keys)' : 'Drag onto a project'}" title="${g.reorder ? 'Drag to reorder or onto a project' : 'Drag onto a project'}">${GRIP_ICON}</button>` : '<span class="drag-spacer"></span>'}
         <input type="checkbox" data-action="toggle-done" ${isDone(t) ? 'checked' : ''} aria-label="Mark complete">
       </div>
       <div class="c-title" data-action="open">
@@ -1333,6 +1346,7 @@
      or on its middle to nest underneath it as a sub-project ── */
   let dragProj = null;
   const nav = $('#projectNav');
+  const clearNavMarks = () => $$('.drop-before,.drop-after,.drop-into', nav).forEach(el => el.classList.remove('drop-before', 'drop-after', 'drop-into'));
   function dropZone(e, row) {
     const r = row.getBoundingClientRect(), y = (e.clientY - r.top) / r.height;
     return y < 0.28 ? 'before' : y > 0.72 ? 'after' : 'into';
@@ -1346,6 +1360,12 @@
     setTimeout(() => row.classList.add('dragging'), 0);
   });
   nav.addEventListener('dragover', e => {
+    if (!dragProj && dragId) {   // a Kanban card
+      const row = e.target.closest('[data-project]');
+      clearNavMarks();
+      if (row) { e.preventDefault(); row.classList.add('drop-into'); }
+      return;
+    }
     if (!dragProj) return;
     const row = e.target.closest('[data-project]');
     $$('.drop-before,.drop-after,.drop-into', nav).forEach(el => el.classList.remove('drop-before', 'drop-after', 'drop-into'));
@@ -1357,6 +1377,13 @@
   nav.addEventListener('dragend', () => { dragProj = null; clearDropMarks(); });
   nav.addEventListener('drop', e => {
     const row = e.target.closest('[data-project]');
+    if (!dragProj && dragId && row) {
+      e.preventDefault();
+      const t = tasks.find(x => x.id === dragId);
+      dragId = null; clearNavMarks();
+      if (t) moveTaskToProject(t, row.dataset.project);
+      return;
+    }
     if (!dragProj || !row) return;
     e.preventDefault();
     const zone = dropZone(e, row), target = projectOf(row.dataset.project), moved = projectOf(dragProj);
@@ -1792,6 +1819,21 @@
 
   function clearDropMarks() { $$('.drop-before, .drop-after, .drop-into', body).forEach(el => el.classList.remove('drop-before', 'drop-after', 'drop-into')); }
 
+  /* Dropping a task on a sidebar project moves it there (a parent hands it to its first child).
+     It keeps a category of the same name, else goes to the destination's To Do. */
+  const navRowAt = (x, y) => document.elementFromPoint(x, y)?.closest('#projectNav [data-project]') || null;
+  function moveTaskToProject(t, id) {
+    const dest = projectOf(leafOf(id));
+    if (!dest || dest.id === t.projectId) return;
+    const cat = categoryOf(t), before = { projectId: t.projectId || null, categoryId: t.categoryId || '' };
+    const match = cat && catsOf(dest).find(c => c.name.trim().toLowerCase() === cat.name.trim().toLowerCase());
+    const patch = { projectId: dest.id, categoryId: match?.id || uncatOf(dest)?.id || '' };
+    Object.assign(t, patch);   // optimistic
+    updateTask(t.id, patch);
+    render();
+    toast(`Moved to ${dest.name}`, { action: 'Undo', onAction: () => { Object.assign(t, before); updateTask(t.id, before); render(); } });
+  }
+
   function findDrop(x, y) {
     const el = document.elementFromPoint(x, y);
     const groupEl = el?.closest('.group.reorderable');
@@ -1837,7 +1879,7 @@
     ghost.style.left = rect.left + 'px';
     ghost.style.top = rect.top + 'px';
     document.body.appendChild(ghost);
-    rowDrag = { id: t.id, t, row, ghost, offsetY: e.clientY - rect.top, startY: e.clientY, drop: null, lastY: e.clientY, pendingRender: false };
+    rowDrag = { id: t.id, t, row, ghost, rect, project: null, lastX: e.clientX, offsetY: e.clientY - rect.top, startY: e.clientY, drop: null, lastY: e.clientY, pendingRender: false };
     row.classList.add('dragging');
     $$(`.trow.sub[data-id="${t.id}"]`, body).forEach(r => r.classList.add('dragging'));
     document.body.classList.add('row-dragging');
@@ -1845,6 +1887,11 @@
     rowDrag.scroller = setInterval(() => {
       if (!rowDrag) return;
       const y = rowDrag.lastY, edge = 70;
+      const side = $('#sidebar'), r = side.getBoundingClientRect();
+      if (rowDrag.lastX < r.right) {   // over the sidebar: scroll the project list, not the page
+        if (y < r.top + 40) side.scrollTop -= 10; else if (y > r.bottom - 40) side.scrollTop += 10;
+        return;
+      }
       if (y < edge + 56) window.scrollBy(0, -12);
       else if (y > innerHeight - edge) window.scrollBy(0, 12);
     }, 16);
@@ -1853,20 +1900,31 @@
     if (!rowDrag) return;
     rowDrag.lastY = e.clientY;
     rowDrag.ghost.style.top = (e.clientY - rowDrag.offsetY) + 'px';
-    clearDropMarks();
-    rowDrag.drop = findDrop(e.clientX, e.clientY);
+    clearDropMarks(); clearNavMarks();
+    rowDrag.lastX = e.clientX;
+    const navRow = navRowAt(e.clientX, e.clientY);
+    const overSide = e.clientX < $('#sidebar').getBoundingClientRect().right;
+    rowDrag.project = navRow?.dataset.project || null;
+    navRow?.classList.add('drop-into');
+    // Over the sidebar the ghost shrinks and trails the pointer, so the target stays visible
+    rowDrag.ghost.classList.toggle('over-nav', overSide);
+    rowDrag.ghost.style.left = (overSide ? e.clientX + 14 : rowDrag.rect.left) + 'px';
+    rowDrag.ghost.style.width = (overSide ? 260 : rowDrag.rect.width) + 'px';
+    rowDrag.drop = overSide ? null : findDrop(e.clientX, e.clientY);
     const d = rowDrag.drop;
     if (d?.mark) d.mark.classList.add('drop-' + d.side);
   });
   function endRowDrag(commit) {
     if (!rowDrag) return;
-    const { t, ghost, drop, scroller, pendingRender, startY, lastY } = rowDrag;
+    const { t, ghost, drop, project, scroller, pendingRender, startY, lastY } = rowDrag;
+    clearNavMarks();
     clearInterval(scroller);
     ghost.remove();
     clearDropMarks();
     document.body.classList.remove('row-dragging');
     rowDrag = null;
-    if (commit && drop && Math.abs(lastY - startY) > 3) moveTask(t, drop.groupEl, drop.index);
+    if (commit && project) moveTaskToProject(t, project);
+    else if (commit && drop && Math.abs(lastY - startY) > 3) moveTask(t, drop.groupEl, drop.index);
     renderBody();
     if (!commit && pendingRender) renderBody();
   }
@@ -1880,6 +1938,7 @@
     if (!handle || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
     e.preventDefault();
     const row = handle.closest('.trow.task'), groupEl = row.closest('.group');
+    if (!groupEl.classList.contains('reorderable')) return;
     const t = tasks.find(x => x.id === row.dataset.id);
     const ids = groupTaskIds(groupEl, null).filter(id => !isDone(tasks.find(x => x.id === id)));
     const i = ids.indexOf(t.id) + (e.key === 'ArrowUp' ? -1 : 1);
@@ -1961,7 +2020,7 @@
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', dragId);
   });
-  body.addEventListener('dragend', e => { e.target.closest('.card')?.classList.remove('dragging'); $$('.column.drag-over').forEach(c => c.classList.remove('drag-over')); });
+  body.addEventListener('dragend', e => { dragId = null; clearNavMarks(); e.target.closest('.card')?.classList.remove('dragging'); $$('.column.drag-over').forEach(c => c.classList.remove('drag-over')); });
   body.addEventListener('dragover', e => {
     const col = e.target.closest('.column');
     if (!col || !dragId) return;

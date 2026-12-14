@@ -348,6 +348,8 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
   outline: 2px solid var(--primary);
 }
 .drag-ghost .drag-handle { opacity: 1; }
+.drag-ghost.over-nav { display: flex; overflow: hidden; opacity: .9; }
+.drag-ghost.over-nav > :not(.c-title) { display: none; }
 .trow.drop-before, .trow.drop-after, .trow.drop-into { position: relative; }
 .trow.drop-before::after, .trow.drop-after::after, .trow.drop-into::after {
   content: ""; position: absolute; left: 6px; right: 0; height: 3px; border-radius: 2px;
