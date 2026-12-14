@@ -133,9 +133,9 @@
     while (id && !seen.has(id) && isParent(id)) { seen.add(id); id = childrenOf(id)[0].id; }
     return id;
   }
-  const uncatOf = p => catsOf(p).find(c => c.id === 'uncat' || c.name.trim().toLowerCase() === 'uncategorized') || null;
-  const newUncat = () => ({ id: 'uncat', name: 'Uncategorized', color: UNCAT_COLOR });
-  /* Id of the project's "Uncategorized" category, adding one at the top if it has none */
+  const uncatOf = p => catsOf(p).find(c => c.id === 'uncat' || ['to do', 'uncategorized'].includes(c.name.trim().toLowerCase())) || null;
+  const newUncat = () => ({ id: 'uncat', name: 'To Do', color: UNCAT_COLOR });
+  /* Id of the project's "To Do" (unfiled) category, adding one at the top if it has none */
   function ensureUncat(id) {
     const p = projectOf(id);
     let c = uncatOf(p);
@@ -155,7 +155,8 @@
   const subsOf = t => Array.isArray(t.subtasks) ? t.subtasks : [];
   const commentsOf = t => Array.isArray(t.comments) ? t.comments : [];
   const newSubId = () => Math.random().toString(36).slice(2, 10);
-  const catsOf = p => Array.isArray(p?.categories) ? p.categories : [];
+  const catsOf = p => Array.isArray(p?.categories)
+    ? p.categories.map(c => c.id === 'uncat' && c.name === 'Uncategorized' ? { ...c, name: 'To Do' } : c) : [];
   const categoryOf = t => catsOf(projectOf(t.projectId)).find(c => c.id === t.categoryId) || null;
   const UNCAT_COLOR = '#9aadbd';
 
@@ -252,7 +253,7 @@
   /* ── Firestore writes ── */
   function fail(e) { console.error(e); toast('Couldn\'t save: ' + (e.code || e.message)); }
 
-  /* A new task in a child project with no category of its own goes under "Uncategorized" */
+  /* A new task in a child project with no category of its own goes under "To Do" */
   const fileInChild = data => projectOf(data.projectId)?.parentId && !data.categoryId
     ? { ...data, categoryId: ensureUncat(data.projectId) } : data;
   function createTask(data) {
@@ -481,10 +482,10 @@
     } catch (e) { conversion = 'failed'; fail(e); }   // tries again on the next load
   }
 
-  /* Renaming the built-in "Uncategorized" group makes it a real category (id 'uncat') holding the
+  /* Renaming the built-in "To Do" group makes it a real category (id 'uncat') holding the
      unfiled tasks; new unfiled tasks keep landing in it under its new name. */
   function nameUncategorized(p, name) {
-    if (name.trim().toLowerCase() === 'uncategorized' || uncatOf(p)) return;
+    if (name.trim().toLowerCase() === 'to do' || uncatOf(p)) return;
     const loose = tasks.filter(t => t.projectId === p.id && !catsOf(p).some(c => c.id === t.categoryId));
     saveCategories(p, [{ ...newUncat(), name }, ...catsOf(p)]);
     const now = Date.now();
@@ -727,11 +728,11 @@
       }
       const open = list.filter(t => !isDone(t) && t.projectId === p.id).sort(sortManual);
       const filed = t => cats.some(c => c.id === t.categoryId);
-      const unc = uncatOf(p);   // a real "Uncategorized" category takes the unfiled tasks too
+      const unc = uncatOf(p);   // a real "To Do" category takes the unfiled tasks too
       const loose = unc ? [] : open.filter(t => !filed(t));
       const groups = [];
       // Without categories the project is one "To do" list; with them, unfiled tasks sit on top
-      if (!cats.length || loose.length) groups.push({ key: `p:${p.id}:open`, name: cats.length ? 'Uncategorized' : 'To do', color: cats.length ? UNCAT_COLOR : p.color,
+      if (!cats.length || loose.length) groups.push({ key: `p:${p.id}:open`, name: 'To Do', color: cats.length ? UNCAT_COLOR : p.color,
         projectId: p.id, categoryId: '', tasks: loose, canAdd: true, reorder: !search, renamable: cats.length > 0 });
       cats.forEach(c => {
         const ct = open.filter(t => t.categoryId === c.id || (c === unc && !filed(t)));
@@ -1611,7 +1612,7 @@
   function openCategoryMenu(btn) {
     const p = projectOf(prefs.view.id), cats = catsOf(p);
     if (p && btn.dataset.cat === '') return openMenu(btn, '<button class="pop-item" data-val="rename">Rename</button>', () =>
-      startHeaderRename(btn.closest('.group, .column'), 'Uncategorized', UNCAT_COLOR, name => nameUncategorized(p, name)));
+      startHeaderRename(btn.closest('.group, .column'), 'To Do', UNCAT_COLOR, name => nameUncategorized(p, name)));
     const i = cats.findIndex(c => c.id === btn.dataset.cat);
     if (!p || i < 0) return;
     const c = cats[i];
@@ -1629,7 +1630,7 @@
       if (val === 'up' || val === 'down') { const j = val === 'up' ? i - 1 : i + 1; [next[i], next[j]] = [next[j], next[i]]; }
       if (val === 'delete') {
         const n = tasks.filter(t => t.projectId === p.id && t.categoryId === c.id).length;
-        if (n && !confirm(`Delete category "${c.name}"?\n\nIts ${n} task${n === 1 ? '' : 's'} will move to Uncategorized.`)) return;
+        if (n && !confirm(`Delete category "${c.name}"?\n\nIts ${n} task${n === 1 ? '' : 's'} will move to To Do.`)) return;
         next.splice(i, 1);
       }
       saveCategories(p, next);
@@ -1785,7 +1786,7 @@
       const p = projectOf(patch.projectId);
       toast(`Moved to ${p ? p.name : 'No project'}`);
     } else if (patch.categoryId !== undefined) {
-      toast(`Moved to ${categoryOf(t)?.name || 'Uncategorized'}`);
+      toast(`Moved to ${categoryOf(t)?.name || 'To Do'}`);
     }
   }
 
@@ -2097,7 +2098,7 @@
     if (!p) { sel.innerHTML = ''; return; }
     const cats = catsOf(p);
     const unc = uncatOf(p);
-    sel.innerHTML = (unc ? '' : `<option value="">${cats.length ? 'Uncategorized' : 'No category'}</option>`) +
+    sel.innerHTML = (unc ? '' : `<option value="">${cats.length ? 'To Do' : 'No category'}</option>`) +
       cats.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('') +
       `<option value="__new">+ New category…</option>`;
     sel.value = cats.some(c => c.id === selected) ? selected : unc?.id || '';
