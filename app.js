@@ -58,6 +58,7 @@
   let addingSubFor = null;
   let rowDrag = null;        // in-progress table drag (see "Table row reordering")   // task id whose table row shows an "add subtask" input with no subtasks yet
   let colDrag = null;        // in-progress Kanban category column drag
+  let synced = { projects: false, tasks: false };   // true once the server has confirmed what we hold
   let prefs = loadPrefs();   // { view, mode, collapsed: {}, subsCollapsed: {} }
 
   function loadPrefs() {
@@ -124,6 +125,15 @@
     list.forEach(t => { for (let p = projectOf(t.projectId), n = 0; p && n < 50; p = projectOf(p.parentId), n++) m[p.id] = (m[p.id] || 0) + 1; });
     return m;
   }
+  /* Parent projects hold no tasks: anything aimed at one goes to its first sub-project (and on down) */
+  const isParent = id => childrenOf(id).length > 0;
+  function leafOf(id) {
+    const seen = new Set();
+    while (id && !seen.has(id) && isParent(id)) { seen.add(id); id = childrenOf(id)[0].id; }
+    return id;
+  }
+  /* A task patch re-aimed at a sub-project if it points at a parent; the parent's category doesn't apply there */
+  const toLeaf = data => data.projectId && isParent(data.projectId) ? { ...data, projectId: leafOf(data.projectId), categoryId: '' } : data;
   const indentName = p => '\u00a0\u00a0'.repeat(projDepth(p)) + (projDepth(p) ? '↳ ' : '') + p.name;
   const isDone = t => t.status === 'done';
   const ALERT_ICON = '<span class="alert-mark" aria-hidden="true">!</span>';
@@ -234,14 +244,14 @@
       title: '', notes: '', projectId: null, categoryId: '', status: 'todo', priority: '',
       due: '', dueTime: '', reminderMode: 'none', reminderAt: null, reminded: false,
       completedAt: null, createdAt: now, updatedAt: now, order: now
-    }, data)).catch(fail);
+    }, toLeaf(data))).catch(fail);
   }
   /* Tasks added from Home (the dashboard) land in a "General Tasks" project, created on first use. */
   const GENERAL_NAME = 'General Tasks';
   const generalProject = () => projects.find(p => !p.parentId && p.name.trim().toLowerCase() === GENERAL_NAME.toLowerCase()) || null;
   function ensureGeneralProject() {
     let p = generalProject();
-    if (p) return p.id;
+    if (p) return leafOf(p.id);
     if (!loaded.projects) return null;   // not synced yet: don't risk creating a duplicate
     const ref = projCol().doc(), now = Date.now();
     const data = { name: GENERAL_NAME, color: '#579bfc', categories: [], parentId: null, order: now, createdAt: now, updatedAt: now };
@@ -250,7 +260,7 @@
     return ref.id;
   }
   function updateTask(id, patch) {
-    return taskCol().doc(id).update(Object.assign({}, patch, { updatedAt: Date.now() })).catch(fail);
+    return taskCol().doc(id).update(Object.assign({}, toLeaf(patch), { updatedAt: Date.now() })).catch(fail);
   }
   function deleteTask(id) {
     const t = tasks.find(x => x.id === id);
@@ -369,6 +379,36 @@
     return c;
   }
 
+  /* Move tasks that sit directly on a parent project (made before the rule, or left behind when a project
+     gets its first sub-project) into that first sub-project. A category the task had is matched by name
+     there, or copied over. Only runs on server-confirmed data, so a stale cache can't undo newer edits.
+     Each task is written on its own: one that was deleted on another device mustn't block the rest.
+     `movedFrom` records where it came from. */
+  let sweepFailed = false;
+  function sweepParentTasks() {
+    if (sweepFailed || !synced.projects || !synced.tasks) return;
+    const stuck = tasks.filter(t => projectOf(t.projectId) && isParent(t.projectId));
+    if (!stuck.length) return;
+    const now = Date.now(), newCats = new Set();
+    const failed = e => { if (e.code !== 'not-found') { sweepFailed = true; fail(e); } };
+    const moves = stuck.map(t => {
+      const to = projectOf(leafOf(t.projectId)), cat = categoryOf(t);
+      let categoryId = '';
+      if (cat) {
+        let match = catsOf(to).find(c => c.name.trim().toLowerCase() === cat.name.trim().toLowerCase());
+        if (!match) { match = { ...cat }; to.categories = [...catsOf(to), match]; newCats.add(to); }
+        categoryId = match.id;
+      }
+      const patch = { projectId: to.id, categoryId, movedFrom: t.projectId, updatedAt: now };
+      Object.assign(t, patch);   // t is the cached object, so this won't be picked up again
+      return [t.id, patch];
+    });
+    newCats.forEach(p => projCol().doc(p.id).update({ categories: p.categories, updatedAt: now }).catch(failed));
+    moves.forEach(([id, patch]) => taskCol().doc(id).update(patch).catch(failed));
+    saveTaskCache();
+    toast(`Moved ${moves.length} task${moves.length === 1 ? '' : 's'} from parent projects into sub-projects`, { duration: 5000 });
+  }
+
   /* Keep reminder in sync when the due date changes inline */
   function setDue(t, due) {
     const patch = { due };
@@ -387,7 +427,10 @@
       applyStatuses(snap.data());
       if (loaded.projects && loaded.tasks) renderBody();
     }, e => console.error(e)));
-    unsubs.push(projCol().orderBy('createdAt').onSnapshot(snap => {
+    unsubs.push(projCol().orderBy('createdAt').onSnapshot({ includeMetadataChanges: true }, snap => {
+      const was = synced.projects;
+      synced.projects = !snap.metadata.fromCache;
+      if (loaded.projects && !snap.docChanges().length && was === synced.projects) return;
       projects = orderTree(snap.docs.map(d => ({ id: d.id, ...d.data() })));
       loaded.projects = true;
       onData();
@@ -454,9 +497,10 @@
     }
     if (gen !== syncGen) return;
     const since = Math.max(0, taskSince - SYNC_SLACK);
-    unsubs.push(taskCol().where('updatedAt', '>', since).onSnapshot(snap => {
-      const ch = snap.docChanges();
-      if (!ch.length && loaded.tasks) return;
+    unsubs.push(taskCol().where('updatedAt', '>', since).onSnapshot({ includeMetadataChanges: true }, snap => {
+      const ch = snap.docChanges(), was = synced.tasks;
+      synced.tasks = !snap.metadata.fromCache;
+      if (!ch.length && loaded.tasks && was === synced.tasks) return;
       applyTaskDocs(ch.map(c => ({ id: c.doc.id, removed: c.type === 'removed', data: { id: c.doc.id, ...c.doc.data() } })), false);
     }, e => { console.error(e); toast('Sync error: ' + (e.code || e.message)); }));
   }
@@ -465,6 +509,8 @@
     unsubs.forEach(u => u());
     unsubs = [];
     loaded = { projects: false, tasks: false };
+    synced = { projects: false, tasks: false };
+    sweepFailed = false;
   }
   function onData() {
     if (!loaded.projects || !loaded.tasks) return;
@@ -582,6 +628,15 @@
     const v = prefs.view;
     if (v.kind === 'project') {
       const p = projectOf(v.id), cats = catsOf(p);
+      const done = { key: `p:${p.id}:done`, name: 'Completed', color: '#00c875', projectId: p.id, tasks: list.filter(isDone).sort(sortDone), canAdd: false, defaultCollapsed: true, done: true };
+      if (isParent(p.id)) {
+        const groups = projects.filter(d => d.id !== p.id && !isParent(d.id) && subtreeIds(p.id).has(d.id))
+          .map(d => ({ key: `p:${p.id}:sub:${d.id}`, name: d.name, color: d.color, projectId: d.id, link: true,
+            tasks: list.filter(t => !isDone(t) && t.projectId === d.id).sort(sortManual), canAdd: true, reorder: false }))
+          .filter(g => g.tasks.length || !search);
+        if (!hidingDone()) groups.push(done);
+        return groups;
+      }
       const open = list.filter(t => !isDone(t) && t.projectId === p.id).sort(sortManual);
       const filed = t => cats.some(c => c.id === t.categoryId);
       const loose = open.filter(t => !filed(t));
@@ -594,12 +649,7 @@
         if (search && !ct.length) return;
         groups.push({ key: `p:${p.id}:c:${c.id}`, name: c.name, color: c.color, projectId: p.id, categoryId: c.id, category: true, tasks: ct, canAdd: true, reorder: !search });
       });
-      // Sub-projects: one group each, in sidebar order (add/reorder from the sub-project's own page)
-      projects.filter(d => d.id !== p.id && subtreeIds(p.id).has(d.id)).forEach(d => {
-        const dt = list.filter(t => !isDone(t) && t.projectId === d.id).sort(sortManual);
-        if (dt.length) groups.push({ key: `p:${p.id}:sub:${d.id}`, name: indentName(d).replace(/^[\u00a0]*/, '').replace(/^↳ /, ''), color: d.color, projectId: d.id, link: true, tasks: dt, canAdd: false, reorder: false });
-      });
-      if (!hidingDone()) groups.push({ key: `p:${p.id}:done`, name: 'Completed', color: '#00c875', projectId: p.id, tasks: list.filter(isDone).sort(sortDone), canAdd: false, defaultCollapsed: true, done: true });
+      if (!hidingDone()) groups.push(done);
       return groups;
     }
     const showEmpty = v.id === 'all' && !search;
@@ -614,7 +664,7 @@
     const orphans = list.filter(t => t.projectId && !projectOf(t.projectId));
     const loose = groups[groups.length - 1];
     if (orphans.length) { loose.tasks.push(...orphans); loose.reorder = false; }
-    return groups.filter(g => g.tasks.length || (showEmpty && g.projectId));
+    return groups.filter(g => g.tasks.length || (showEmpty && g.projectId && !isParent(g.projectId)));
   }
 
   /* Each project keeps its own layout (saved on the project doc, so it follows you across devices);
@@ -629,6 +679,7 @@
   /* ── Render ── */
   function render() {
     if (prefs.view.kind === 'project' && !projectOf(prefs.view.id)) prefs.view = { kind: 'smart', id: 'dashboard' };
+    sweepParentTasks();
     renderSidebar();
     renderHeader();
     renderBody();
@@ -793,7 +844,7 @@
     const groups = buildGroups(list);
     if (!groups.length) { body.innerHTML = renderEmpty(); return; }
     const html = groups.map(renderGroup);
-    if (prefs.view.kind === 'project' && !search) {
+    if (prefs.view.kind === 'project' && !isParent(prefs.view.id) && !search) {
       const at = groups.findIndex(g => g.done);
       html.splice(at < 0 ? html.length : at, 0, `
       <div class="add-category">
@@ -974,7 +1025,7 @@
     if (!list.length && !projects.length) return renderEmpty();
     const v = prefs.view;
     // A project with categories can show them as columns, mirroring the table's groups
-    const hasCats = v.kind === 'project' && catsOf(projectOf(v.id)).length > 0;
+    const hasCats = v.kind === 'project' && !isParent(v.id) && catsOf(projectOf(v.id)).length > 0;
     const byCat = hasCats && prefs.boardBy !== 'status';
     const picker = hasCats ? `<div class="board-by" role="group" aria-label="Kanban columns">Columns:
       ${[['category', 'Category'], ['status', 'Status']].map(([id, label]) => {
@@ -1827,15 +1878,16 @@
     const v = prefs.view;
     draft = t ? { ...t } : Object.assign({
       title: '', notes: '', status: 'todo', priority: '',
-      projectId: v.kind === 'project' ? v.id : null, categoryId: '',
+      projectId: v.kind === 'project' ? v.id : isDash(v) ? generalProject()?.id || null : null, categoryId: '',
       due: currentMode() === 'calendar' ? calSelected : v.kind === 'smart' && v.id === 'today' ? todayStr() : '', dueTime: '',
       reminderMode: 'none', reminderAt: null, subtasks: []
     }, preset || {});
     draft.subtasks = subsOf(draft).map(st => ({ ...st }));
+    if (!t) draft.projectId = leafOf(draft.projectId);
     $('#fTitle').value = draft.title;
     $('#fNotes').value = draft.notes || '';
     $('#fProject').innerHTML = `<option value="">No project</option>` +
-      projects.map(p => `<option value="${p.id}">${esc(indentName(p))}</option>`).join('');
+      projects.map(p => `<option value="${p.id}" ${isParent(p.id) ? 'disabled' : ''}>${esc(indentName(p))}</option>`).join('');
     $('#fProject').value = draft.projectId || '';
     renderCategorySelect(draft.categoryId);
     $('#fDue').value = draft.due || '';
@@ -2324,6 +2376,7 @@
   function quickDefaults() {
     const v = prefs.view, today = todayStr();
     const d = { projectId: v.kind === 'project' ? v.id : isDash(v) ? (generalProject()?.id || null) : null, due: '' };
+    d.projectId = leafOf(d.projectId);
     if (currentMode() === 'calendar') d.due = calSelected;
     else if (v.kind === 'smart' && (v.id === 'today' || v.id === 'overdue')) d.due = today;
     else if (v.kind === 'smart' && v.id === 'upcoming') d.due = addDays(today, 1);
@@ -2336,7 +2389,7 @@
     return {
       ...r,
       typedProject,
-      projectId: typedProject ? r.projectId : d.projectId,
+      projectId: typedProject ? leafOf(r.projectId) : d.projectId,
       due: r.due || d.due || (r.dueTime ? todayStr() : ''),
       typedDue: !!r.due
     };
