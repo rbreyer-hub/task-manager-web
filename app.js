@@ -1134,7 +1134,7 @@
       <div class="c-sub">
         <input type="checkbox" data-action="sub-toggle" ${st.done ? 'checked' : ''} aria-label="Mark subtask complete">
         <span class="s-text" data-action="sub-edit" title="Click to rename">${esc(st.title)}</span>
-        <span class="s-notes ${st.notes ? '' : 'empty'}" data-action="sub-note" title="${st.notes ? esc(st.notes) : 'Add a note'}">${NOTES_ICON}<span>${st.notes ? esc(st.notes) : 'Add note'}</span></span>
+        <span class="s-notes ${st.notes ? '' : 'empty'}" data-action="sub-note" title="${st.notes ? esc(st.notes) : 'Add a note'}">${NOTES_ICON}<span>${st.notes ? linkify(st.notes) : 'Add note'}</span></span>
         <span class="s-due ${st.due ? (st.due < todayStr() && !st.done ? 'overdue' : st.due === todayStr() && !st.done ? 'today' : '') : 'empty'}" data-action="sub-due" title="Set due date">
           <span class="due-label">${st.due ? esc(fmtDue(st)) : '+ Due'}</span>
           <input type="date" class="due-input" value="${esc(st.due || '')}" tabindex="-1" aria-label="Subtask due date">
