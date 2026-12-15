@@ -75,6 +75,12 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  /* Turn http(s)/www URLs in already-escaped text into clickable links. */
+  const linkify = s => esc(s).replace(/\b((?:https?:\/\/|www\.)[^\s<]*[^\s<.,;:!?)\]'"])/gi, m => {
+    const href = (m.startsWith('www.') ? 'https://' : '') + m.replace(/&amp;/g, '&');
+    return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" class="auto-link">${m}</a>`;
+  });
+  const urlsIn = s => [...new Set(String(s || '').match(/\b(?:https?:\/\/|www\.)[^\s<]*[^\s<.,;:!?)\]'"]/gi) || [])];
   const pad = n => String(n).padStart(2, '0');
   const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const todayStr = () => ymd(new Date());
@@ -2058,6 +2064,7 @@
     if (!t) draft.projectId = leafOf(draft.projectId);
     $('#fTitle').value = draft.title;
     $('#fNotes').value = draft.notes || '';
+    renderNoteLinks();
     $('#fProject').innerHTML = `<option value="">No project</option>` +
       projects.map(p => `<option value="${p.id}" ${isParent(p.id) ? 'disabled' : ''}>${esc(indentName(p))}</option>`).join('');
     $('#fProject').value = draft.projectId || '';
@@ -2080,6 +2087,13 @@
     setTimeout(() => { if (!t) $('#fTitle').focus(); }, 50);
     if (!t && preset && preset.title) scheduleSave();   // carried-over title counts as typed, so it autosaves
   }
+  /* Clickable list of URLs found in the notes (a textarea can't hold live links). */
+  function renderNoteLinks() {
+    const box = $('#noteLinks'), urls = urlsIn($('#fNotes').value);
+    box.hidden = !urls.length;
+    box.innerHTML = urls.map(u => `<a href="${esc(/^www\./i.test(u) ? 'https://' + u : u)}" target="_blank" rel="noopener noreferrer" class="auto-link">${esc(u)}</a>`).join('');
+  }
+  $('#fNotes').addEventListener('input', renderNoteLinks);
   /* ── Comments (saved immediately, separate from the autosaved draft) ── */
   function renderComments() {
     const t = editingTaskId && tasks.find(x => x.id === editingTaskId);
@@ -2094,7 +2108,7 @@
           <span class="spacer"></span>
           <button type="button" class="link-btn" data-c="edit">Edit</button>
           <button type="button" class="link-btn" data-c="del">Delete</button></div>
-        <div class="comment-text">${esc(c.text)}</div>
+        <div class="comment-text">${linkify(c.text)}</div>
       </li>`).join('');
   }
   /* Writes go straight to Firestore and the screen is rolled back (with a toast) if one is rejected,
