@@ -1300,6 +1300,7 @@
         ${t.notes ? `<span>${NOTES_ICON}</span>` : ''}
         ${subsOf(t).length ? `<span class="card-subs" title="Subtasks">${CHECKLIST_ICON}${subsOf(t).filter(st => st.done).length}/${subsOf(t).length}</span>` : ''}
       </div>
+      ${urlsIn(t.notes).length ? `<div class="card-links">${urlsIn(t.notes).slice(0, 3).map(u => `<a class="auto-link" href="${esc(/^www\./i.test(u) ? 'https://' + u : u.replace(/&amp;/g, '&'))}" target="_blank" rel="noopener noreferrer" draggable="false" title="${esc(u)}">${esc(u.replace(/^(https?:\/\/)?(www\.)?/i, ''))}</a>`).join('')}${urlsIn(t.notes).length > 3 ? `<span class="muted">+${urlsIn(t.notes).length - 3} more</span>` : ''}</div>` : ''}
       ${subsOf(t).length ? `<div class="card-progress"><span style="width:${subsOf(t).filter(st => st.done).length / subsOf(t).length * 100}%"></span></div>` : ''}
     </div>`;
   }
