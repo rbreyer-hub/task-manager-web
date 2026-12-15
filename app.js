@@ -2195,6 +2195,12 @@
   }
   /* Drawer checklist. Changes to an existing task save immediately, like checking a box should;
      a new task keeps them in the draft until Save. */
+  const subLinksHtml = notes => urlsIn(notes).map(u => `<a href="${esc(/^www\./i.test(u) ? 'https://' + u : u.replace(/&amp;/g, '&'))}" target="_blank" rel="noopener noreferrer" class="auto-link">${esc(u)}</a>`).join('');
+  $('#subList').addEventListener('input', e => {
+    if (!e.target.classList.contains('sub-notes')) return;
+    const box = e.target.closest('[data-sub]').querySelector('.sub-links');
+    box.innerHTML = subLinksHtml(e.target.value); box.hidden = !box.innerHTML;
+  });
   function renderDrawerSubs() {
     const subs = draft.subtasks, done = subs.filter(st => st.done).length;
     $('#subProgress').hidden = !subs.length;
@@ -2207,6 +2213,7 @@
         <input type="date" class="sub-due" value="${esc(st.due || '')}" aria-label="Subtask due date" title="Due date">
         <button type="button" class="icon-btn sm" data-sub-del aria-label="Delete subtask">${X_ICON}</button>
         <input class="sub-notes" value="${esc(st.notes || '')}" maxlength="500" placeholder="Add notes…" aria-label="Subtask notes">
+        <div class="sub-links" ${urlsIn(st.notes).length ? '' : 'hidden'}>${subLinksHtml(st.notes)}</div>
       </li>`).join('');
   }
   /* fn is an id-based change to the list. It's applied to the draft copy here, and to the task's
