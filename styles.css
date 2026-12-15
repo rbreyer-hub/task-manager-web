@@ -974,3 +974,6 @@ button.search-wrap:focus-visible { outline: 2px solid var(--primary); outline-of
 .sub-item .sub-links[hidden] { display: none; }
 .card-links { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; font-size: 12px; min-width: 0; }
 .card-links a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-by-gap { width: 14px; }
+.board-by .board-sort { padding: 6px 14px; border: 1px solid var(--border-2); border-radius: 999px; background: var(--surface); color: var(--text); cursor: pointer; }
+.board-by .board-sort.sel { background: var(--selected); border-color: var(--primary); font-weight: 600; }

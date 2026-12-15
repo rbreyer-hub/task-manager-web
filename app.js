@@ -620,7 +620,18 @@
       }
       if (t && ($('#commentAddRow').hidden || $('#commentList').children.length !== commentsOf(t).length)) renderComments();
     }
+    backfillCreated();
     checkReminders();
+  }
+  /* Tasks with no creation time get one (best guess: manual order, else last update) so they sort
+     and show a "Created" note. Once per task per session; writes bump updatedAt so they sync. */
+  const backfilled = new Set();
+  function backfillCreated() {
+    tasks.filter(t => !t.createdAt && !backfilled.has(t.id)).forEach(t => {
+      backfilled.add(t.id);
+      const at = t.order || t.updatedAt || Date.now();
+      taskCol().doc(t.id).update({ createdAt: at, updatedAt: Date.now() }).catch(e => { if (e.code !== 'not-found') fail(e); });
+    });
   }
 
   /* ── Auth ── */
@@ -1150,25 +1161,28 @@
   }
 
   const statusMenuButton = id => `<button class="col-more" data-action="status-menu" data-status-id="${id}" aria-label="Status options">${DOTS_ICON}</button>`;
+  const newestFirst = () => prefs.boardSort === 'newest';
+  const byNewest = (a, b) => (b.createdAt || b.order || 0) - (a.createdAt || a.order || 0);
   function renderBoard(list) {
     if (!list.length && !projects.length) return renderEmpty();
     const v = prefs.view;
     // A project with categories can show them as columns, mirroring the table's groups
     const hasCats = v.kind === 'project' && !isParent(v.id) && catsOf(projectOf(v.id)).length > 0;
     const byCat = hasCats && prefs.boardBy !== 'status';
-    const picker = hasCats ? `<div class="board-by" role="group" aria-label="Kanban columns">Columns:
+    const sortBtn = `<button class="board-sort ${newestFirst() ? 'sel' : ''}" data-action="board-sort" aria-pressed="${newestFirst()}" title="Show the most recently created tasks at the top of each column">Newest first</button>`;
+    const picker = `<div class="board-by" role="group" aria-label="Kanban options">${hasCats ? `Columns:
       ${[['category', 'Category'], ['status', 'Status']].map(([id, label]) => {
         const on = byCat === (id === 'category');
         return `<button class="${on ? 'sel' : ''}" data-action="board-by" data-by="${id}" aria-pressed="${on}">${label}</button>`;
-      }).join('')}</div>` : '';
-    if (byCat) return picker + `<div class="board">${buildGroups(list).map(g => `
+      }).join('')}<span class="board-by-gap"></span>` : ''}Sort: ${sortBtn}</div>`;
+    if (byCat) return picker + `<div class="board">${buildGroups(list).map(g => (newestFirst() && g.tasks.sort(byNewest), g)).map(g => `
       <div class="column" ${g.done ? 'data-status="done"' : g.categoryId !== undefined ? `data-category="${esc(g.categoryId)}"` : ''}>
         <div class="column-head" style="background:${esc(g.color)}">${g.category && !search ? `<button class="col-grip" data-col-drag aria-label="Drag to reorder ${esc(g.name)} (or use left and right arrow keys)">${GRIP_ICON}</button>` : ''}<span class="col-name">${esc(g.name)}</span><span>${g.tasks.length}</span>${g.category ? `<button class="col-more" data-action="cat-menu" data-cat="${esc(g.categoryId)}" aria-label="Category options">${DOTS_ICON}</button>` : g.renamable ? `<button class="col-more" data-action="cat-menu" data-cat="" aria-label="Category options">${DOTS_ICON}</button>` : g.done ? statusMenuButton('done') : ''}</div>
         <div class="column-body">${g.tasks.map(t => renderCard(t, true)).join('')}</div>
         ${g.canAdd ? `<div class="column-add"><input data-add-project="${g.projectId}" data-add-cat="${esc(g.categoryId)}" placeholder="+ Add task" maxlength="200"></div>` : ''}
       </div>`).join('')}</div>`;
     return picker + `<div class="board">${STATUSES.map(s => {
-      const col = list.filter(t => (t.status || 'todo') === s.id).sort(s.id === 'done' ? sortDone : sortOpen);
+      const col = list.filter(t => (t.status || 'todo') === s.id).sort(newestFirst() ? byNewest : s.id === 'done' ? sortDone : sortOpen);
       return `
       <div class="column" data-status="${s.id}">
         <div class="column-head" style="background:${s.color}"><span class="col-name">${labelHtml(s)}</span><span>${col.length}</span>${statusMenuButton(s.id)}</div>
@@ -1544,6 +1558,7 @@
     if (action === 'new-project') return openProjectModal(null);
     if (action === 'new-task') return openDrawer(null);
     if (action === 'show-done') return setHideDone(false);
+    if (action === 'board-sort') { prefs.boardSort = newestFirst() ? '' : 'newest'; savePrefs(); return renderBody(); }
     if (action === 'board-by') { prefs.boardBy = actEl.dataset.by; savePrefs(); return renderBody(); }
     if (action === 'cal-prev') return shiftMonth(-1);
     if (action === 'cal-next') return shiftMonth(1);
@@ -2081,7 +2096,7 @@
     syncReminderUI();
     $('#deleteTaskBtn').hidden = !t;
     $('#taskMeta').textContent = t
-      ? `Created ${new Date(t.createdAt).toLocaleString()}${t.completedAt ? ' · Completed ' + new Date(t.completedAt).toLocaleString() : ''}`
+      ? `Created ${t.createdAt ? new Date(t.createdAt).toLocaleString() : 'date unknown'}${t.completedAt ? ' · Completed ' + new Date(t.completedAt).toLocaleString() : ''}`
       : '';
     $('#drawer').classList.add('open');
     $('#drawer').setAttribute('aria-hidden', 'false');
