@@ -1534,6 +1534,7 @@
 
   const body = $('#mainBody');
   body.addEventListener('click', e => {
+    if (e.target.closest("a.auto-link")) return;   // let real links open instead of triggering row actions
     const actEl = e.target.closest('[data-action]');
     const projLink = e.target.closest('.group-name[data-project]');
     if (projLink) { setView({ kind: 'project', id: projLink.dataset.project }); return; }
