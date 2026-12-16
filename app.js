@@ -730,11 +730,12 @@
   function sortOpen(a, b) {
     const da = dueMillis(a), dbm = dueMillis(b);
     if (da !== dbm) return da === null ? 1 : dbm === null ? -1 : da - dbm;
-    return (a.createdAt || 0) - (b.createdAt || 0);
+    return (b.createdAt || 0) - (a.createdAt || 0);
   }
   const sortDone = (a, b) => (b.completedAt || 0) - (a.completedAt || 0);
-  /* Manual order: tasks dragged in the table carry `order`; older ones fall back to creation time */
-  const orderOf = t => t.order ?? t.createdAt ?? 0;
+  /* Manual order: tasks dragged in the table carry their own `order`. Never-dragged ones
+     (no order, or order still equal to createdAt) sort newest first. */
+  const orderOf = t => t.order == null || t.order === t.createdAt ? -(t.createdAt || 0) : t.order;
   const sortManual = (a, b) => orderOf(a) - orderOf(b);
 
   /* Groups for the table: by project in smart views, open/done inside a project */
@@ -1157,7 +1158,6 @@
         <span class="s-notes ${st.notes ? '' : 'empty'}" data-action="sub-note" title="${st.notes ? esc(st.notes) : 'Add a note'}">${NOTES_ICON}<span>${st.notes ? linkify(st.notes) : 'Add note'}</span></span>
         <span class="s-due ${st.due ? (st.due < todayStr() && !st.done ? 'overdue' : st.due === todayStr() && !st.done ? 'today' : '') : 'empty'}" data-action="sub-due" title="Set due date">
           <span class="due-label">${st.due ? esc(fmtDue(st)) : '+ Due'}</span>
-          <input type="date" class="due-input" value="${esc(st.due || '')}" tabindex="-1" aria-label="Subtask due date">
         </span>
         <button class="icon-btn sm s-del" data-action="sub-delete" aria-label="Delete subtask">${X_ICON}</button>
       </div>
@@ -1170,7 +1170,7 @@
   }
 
   const statusMenuButton = id => `<button class="col-more" data-action="status-menu" data-status-id="${id}" aria-label="Status options">${DOTS_ICON}</button>`;
-  const newestFirst = () => prefs.boardSort === 'newest';
+  const newestFirst = () => prefs.boardSort !== 'manual';
   const byNewest = (a, b) => (b.createdAt || b.order || 0) - (a.createdAt || a.order || 0);
   function renderBoard(list) {
     if (!list.length && !projects.length) return renderEmpty();
@@ -1568,7 +1568,7 @@
     if (action === 'new-project') return openProjectModal(null);
     if (action === 'new-task') return openDrawer(null);
     if (action === 'show-done') return setHideDone(false);
-    if (action === 'board-sort') { prefs.boardSort = newestFirst() ? '' : 'newest'; savePrefs(); return renderBody(); }
+    if (action === 'board-sort') { prefs.boardSort = newestFirst() ? 'manual' : 'newest'; savePrefs(); return renderBody(); }
     if (action === 'board-by') { prefs.boardBy = actEl.dataset.by; savePrefs(); return renderBody(); }
     if (action === 'cal-prev') return shiftMonth(-1);
     if (action === 'cal-next') return shiftMonth(1);
@@ -1606,8 +1606,8 @@
       case 'sub-edit': startSubRename(actEl, t, subId); return;
       case 'sub-note': startSubNoteEdit(actEl, t, subId); return;
       case 'sub-due': {
-        const inp = $('.due-input', actEl);
-        openDatePicker(inp, e.target === inp);
+        const cur = subsOf(t).find(st => st.id === subId)?.due || '';
+        openDueMenu(actEl, cur, val => mutateSubtasks(t, setSub(subId, { due: val || null })));
         return;
       }
       case 'toggle-done': toggleDone(t); break;
@@ -1616,19 +1616,7 @@
         openMenu(actEl, optList(STATUSES, t.status), val => setStatus(t, val)); break;
       case 'priority':
         openMenu(actEl, optList(PRIORITIES, t.priority || ''), val => updateTask(t.id, { priority: val })); break;
-      case 'due': {
-        const today = todayStr(), cur = t.due || '';
-        openMenu(actEl, `
-          <button class="pop-item" data-val="${today}">Today</button>
-          <button class="pop-item" data-val="${addDays(today, 1)}">Tomorrow</button>
-          <button class="pop-item" data-val="${addDays(today, 7)}">Next week</button>
-          <div class="pop-date"><input type="date" id="popDue" value="${esc(cur)}" aria-label="Pick a date"><button class="pop-item" data-val="__pick">Set</button></div>
-          ${cur ? '<button class="pop-item" data-val="">Clear</button>' : ''}`, val => {
-          if (val === '__pick') val = $('#popDue').value;
-          if (val !== cur) setDue(t, val);
-        });
-        break;
-      }
+      case 'due': openDueMenu(actEl, t.due || '', val => setDue(t, val)); break;
       case 'more':
         openMenu(actEl, `
           <button class="pop-item" data-val="edit">Edit task</button>
@@ -1643,7 +1631,7 @@
             renderBody();
             $(`[data-add-sub="${t.id}"]`, body)?.focus();
           }
-          if (val === 'dup') { const { id, ...d } = t; createTask({ ...d, title: d.title + ' (copy)', status: 'todo', completedAt: null, reminded: false, createdAt: Date.now(), subtasks: subsOf(t).map(st => ({ ...st, id: newSubId(), done: false })) }); }
+          if (val === 'dup') { const { id, ...d } = t; createTask({ ...d, title: d.title + ' (copy)', status: 'todo', completedAt: null, reminded: false, createdAt: Date.now(), order: null, subtasks: subsOf(t).map(st => ({ ...st, id: newSubId(), done: false })) }); }
           if (val === 'clear-due') setDue(t, '');
           if (val === 'delete') deleteTask(t.id);
         });
@@ -1735,29 +1723,18 @@
     }
   });
 
-  /* Empty due dates open on today. The input sits over the cell, so a tap hits the native picker
-     directly (reliable on iOS); we also commit on blur, since picking the pre-filled today fires no change. */
-  function openDatePicker(inp, direct) {
-    if (!inp.value) inp.value = todayStr();
-    if (direct) return;
-    try { inp.showPicker(); } catch (_) { inp.focus(); inp.click(); }
+  function openDueMenu(anchor, cur, onSet) {
+    const today = todayStr();
+    openMenu(anchor, `
+      <button class="pop-item" data-val="${today}">Today</button>
+      <button class="pop-item" data-val="${addDays(today, 1)}">Tomorrow</button>
+      <button class="pop-item" data-val="${addDays(today, 7)}">Next week</button>
+      <div class="pop-date"><input type="date" id="popDue" value="${esc(cur)}" aria-label="Pick a date"><button class="pop-item" data-val="__pick">Set</button></div>
+      ${cur ? '<button class="pop-item" data-val="">Clear</button>' : ''}`, val => {
+      if (val === '__pick') val = $('#popDue').value;
+      if (val !== cur) onSet(val);
+    });
   }
-  body.addEventListener('focusin', e => {
-    if (e.target.classList.contains('due-input') && !e.target.value) e.target.value = todayStr();
-  });
-  body.addEventListener('focusout', e => {
-    if (e.target.classList.contains('due-input') && e.target.value !== e.target.defaultValue) commitDue(e.target);
-  });
-  function commitDue(inp) {
-    const t = tasks.find(x => x.id === inp.closest('[data-id]').dataset.id);
-    const subId = inp.closest('[data-sub]')?.dataset.sub;
-    if (t && subId) mutateSubtasks(t, setSub(subId, { due: inp.value || null }));
-    else if (t) setDue(t, inp.value);
-  }
-  body.addEventListener('change', e => {
-    if (!e.target.classList.contains('due-input')) return;
-    commitDue(e.target);
-  });
   body.addEventListener('keydown', e => {
     const inp = e.target;
     if (e.key === 'Enter' && inp.matches('[data-add-date]')) {
@@ -2359,6 +2336,7 @@
         <input type="checkbox" ${st.done ? 'checked' : ''} aria-label="Mark subtask complete">
         <input class="sub-title" value="${esc(st.title)}" maxlength="200" aria-label="Subtask">
         <input type="date" class="sub-due" value="${esc(st.due || '')}" aria-label="Subtask due date" title="Due date">
+        <button type="button" class="today-btn" data-sub-today>Today</button>
         <button type="button" class="icon-btn sm" data-sub-del aria-label="Delete subtask">${X_ICON}</button>
         <input class="sub-notes" value="${esc(st.notes || '')}" maxlength="500" placeholder="Add notes…" aria-label="Subtask notes">
         <div class="sub-links" ${urlsIn(st.notes).length ? '' : 'hidden'}>${subLinksHtml(st.notes)}</div>
@@ -2385,6 +2363,8 @@
     }
   });
   $('#subList').addEventListener('click', e => {
+    const tb = e.target.closest('[data-sub-today]');
+    if (tb) return commitDrawerSubs(setSub(tb.closest('[data-sub]').dataset.sub, { due: todayStr() }));
     const del = e.target.closest('[data-sub-del]'); if (!del) return;
     commitDrawerSubs(dropSub(del.closest('[data-sub]').dataset.sub));
   });
@@ -2433,6 +2413,10 @@
   $('#fPriority').addEventListener('click', e => {
     const b = e.target.closest('[data-priority]'); if (!b) return;
     draft.priority = b.dataset.priority; renderPickers(); scheduleSave();
+  });
+  $('#fDueToday').addEventListener('click', () => {
+    $('#fDue').value = todayStr();
+    $('#fDue').dispatchEvent(new Event('input', { bubbles: true }));   // reminder sync + autosave
   });
   ['#fReminder', '#fDue', '#fDueTime', '#fReminderAt'].forEach(s => $(s).addEventListener('input', () => {
     if (s === '#fDue' && !$('#fDue').value && !['none', 'custom'].includes($('#fReminder').value)) $('#fReminder').value = 'none';
