@@ -1184,12 +1184,14 @@
         const on = byCat === (id === 'category');
         return `<button class="${on ? 'sel' : ''}" data-action="board-by" data-by="${id}" aria-pressed="${on}">${label}</button>`;
       }).join('')}<span class="board-by-gap"></span>` : ''}Sort: ${sortBtn}</div>`;
+    const addCol = v.kind === 'project' && !isParent(v.id) && !search
+      ? `<div class="board-add-cat"><input data-add-category="${v.id}" placeholder="+ Add category" maxlength="60" aria-label="New category name"></div>` : '';
     if (byCat) return picker + `<div class="board">${buildGroups(list).map(g => (newestFirst() && g.tasks.sort(byNewest), g)).map(g => `
       <div class="column" ${g.done ? 'data-status="done"' : g.categoryId !== undefined ? `data-category="${esc(g.categoryId)}"` : ''}>
         <div class="column-head" style="background:${esc(g.color)}">${g.category && !search ? `<button class="col-grip" data-col-drag aria-label="Drag to reorder ${esc(g.name)} (or use left and right arrow keys)">${GRIP_ICON}</button>` : ''}<span class="col-name">${esc(g.name)}</span><span>${g.tasks.length}</span>${g.category ? `<button class="col-more" data-action="cat-menu" data-cat="${esc(g.categoryId)}" aria-label="Category options">${DOTS_ICON}</button>` : g.renamable ? `<button class="col-more" data-action="cat-menu" data-cat="" aria-label="Category options">${DOTS_ICON}</button>` : g.done ? statusMenuButton('done') : ''}</div>
         <div class="column-body">${g.tasks.map(t => renderCard(t, true)).join('')}</div>
         ${g.canAdd ? `<div class="column-add"><input data-add-project="${g.projectId}" data-add-cat="${esc(g.categoryId)}" placeholder="+ Add task" maxlength="200"></div>` : ''}
-      </div>`).join('')}</div>`;
+      </div>`).join('')}${addCol}</div>`;
     return picker + `<div class="board">${STATUSES.map(s => {
       const col = list.filter(t => (t.status || 'todo') === s.id).sort(newestFirst() ? byNewest : s.id === 'done' ? sortDone : sortOpen);
       return `
@@ -1198,7 +1200,7 @@
         <div class="column-body">${col.map(t => renderCard(t)).join('')}${s.id === 'done' && hidingDone() ? `<div class="col-hidden">Completed tasks hidden<br><button class="link-btn" data-action="show-done">Show them</button></div>` : ''}</div>
         ${v.id !== 'completed' || v.kind === 'project' ? `<div class="column-add"><input data-add-status="${s.id}" placeholder="+ Add task" maxlength="200"></div>` : ''}
       </div>`;
-    }).join('')}</div>`;
+    }).join('')}${addCol}</div>`;
   }
 
   /* ── Calendar ──
@@ -1749,6 +1751,7 @@
       if (!p || !name) return;
       inp.value = '';
       const c = addCategory(p, name);
+      if (inp.closest('.board')) { prefs.boardBy = 'category'; savePrefs(); }   // show the new column
       renderBody();
       $(`[data-add-cat="${c.id}"]`, body)?.focus();   // ready to add its first task
       return;
