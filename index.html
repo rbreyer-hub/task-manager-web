@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261215d">
+<link rel="stylesheet" href="styles.css?v=20261215e">
 </head>
 <body>
 
@@ -205,6 +205,17 @@
       <div class="note-links" id="noteLinks" hidden></div>
 
       <div class="block-label sub-head">
+        <span>Images</span>
+        <span id="imageCount"></span>
+      </div>
+      <ul class="image-grid" id="imageList"></ul>
+      <div id="imageAddRow">
+        <button type="button" class="btn btn-ghost" id="imageAddBtn">+ Add images</button>
+        <input type="file" id="imageInput" accept="image/*" multiple hidden>
+      </div>
+      <small class="hint" id="imageHint" hidden>Images can be added once the task is saved.</small>
+
+      <div class="block-label sub-head">
         <span>Comments</span>
         <span id="commentCount"></span>
       </div>
@@ -258,6 +269,11 @@
   </form>
 </dialog>
 
+<dialog class="lightbox" id="lightbox" aria-label="Image preview">
+  <form method="dialog"><button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></form>
+  <img id="lightboxImg" alt="">
+</dialog>
+
 <!-- ── Floating pill menu ── -->
 <div class="pop-menu" id="popMenu" hidden></div>
 
@@ -284,7 +300,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.0/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js"></script>
 <script src="quick-add.js?v=20261130e"></script>
-<script src="app.js?v=20261215f"></script>
+<script src="app.js?v=20261215g"></script>
 <script src="update.js?v=1"></script>
 <script>if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});</script>
 </body>

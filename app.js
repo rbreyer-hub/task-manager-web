@@ -35,6 +35,7 @@
     { id: 'completed', label: 'Completed', icon: '<svg viewBox="0 0 24 24" width="16" height="16"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 12l3 3 5-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' }
   ];
   const NOTES_ICON = '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M4 5h16v11H8l-4 4V5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
+  const IMAGE_ICON = '<svg viewBox="0 0 24 24" width="14" height="14"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 18l5-6 4 4 3-3 4 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
   const BELL_ICON  = '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const CARET_ICON = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const DOTS_ICON  = '<svg viewBox="0 0 24 24" width="16" height="16"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg>';
@@ -286,13 +287,19 @@
   function updateTask(id, patch) {
     return taskCol().doc(id).update(Object.assign({}, toLeaf(patch), { updatedAt: Date.now() })).catch(fail);
   }
+  const imgCol = () => db.collection('users').doc(user.uid).collection('images');
+  const imagesOf = t => (t && Array.isArray(t.images) ? t.images : []);
   function deleteTask(id) {
     const t = tasks.find(x => x.id === id);
     if (!t) return;
     const { id: _, ...data } = t;
     dropTasksLocal([id]); render();
     taskCol().doc(id).delete().catch(fail);
+    // Image docs outlive the task until the Undo toast is gone
+    const col = imgCol();
+    const purge = setTimeout(() => imagesOf(t).forEach(im => col.doc(im.id).delete().catch(console.error)), 8000);
     toast(`Deleted "${t.title}"`, { action: 'Undo', onAction: () => {
+      clearTimeout(purge);
       const back = { ...data, updatedAt: Date.now() };
       taskMap.set(id, { id, ...back }); setTasksLocal(); render();
       taskCol().doc(id).set(back).catch(fail);
@@ -618,6 +625,7 @@
       if (t && draft && !$('#subList').contains(document.activeElement) && JSON.stringify(draft.subtasks) !== JSON.stringify(subsOf(t))) {
         draft.subtasks = subsOf(t).map(st => ({ ...st })); renderDrawerSubs();   // changed on another device
       }
+      if (t && ($('#imageAddRow').hidden || $('#imageList').children.length !== imagesOf(t).length)) renderImages();
       if (t && ($('#commentAddRow').hidden || $('#commentList').children.length !== commentsOf(t).length)) renderComments();
     }
     backfillCreated();
@@ -676,13 +684,13 @@
       catch (_) { return col.get(); }   // offline: fall back to this device's synced copy
     };
     try {
-      const [ps, ts] = await Promise.all([read(projCol()), read(taskCol())]);
+      const [ps, ts, is] = await Promise.all([read(projCol()), read(taskCol()), read(imgCol())]);
       const doc = d => ({ id: d.id, ...d.data() });
       const data = {
         app: 'Task Board', format: 1, exportedAt: new Date().toISOString(),
-        fromServer: !ps.metadata.fromCache && !ts.metadata.fromCache,
-        counts: { projects: ps.size, tasks: ts.size, completed: ts.docs.filter(d => d.data().status === 'done').length },
-        projects: ps.docs.map(doc), tasks: ts.docs.map(doc)
+        fromServer: !ps.metadata.fromCache && !ts.metadata.fromCache && !is.metadata.fromCache,
+        counts: { projects: ps.size, tasks: ts.size, images: is.size, completed: ts.docs.filter(d => d.data().status === 'done').length },
+        projects: ps.docs.map(doc), tasks: ts.docs.map(doc), images: is.docs.map(doc)
       };
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
       const a = document.createElement('a');
@@ -1124,6 +1132,7 @@
         ${subs.length ? `<button class="t-subs ${subsDone === subs.length ? 'all' : ''}" data-action="toggle-subs" title="Subtasks">${CHECKLIST_ICON}${subsDone}/${subs.length}</button>` : ''}
         ${t.notes ? `<span class="t-notes" title="Has notes">${NOTES_ICON}</span>` : ''}
         ${commentsOf(t).length ? `<span class="t-notes t-comments" title="${commentsOf(t).length} comment(s)">${NOTES_ICON}<b>${commentsOf(t).length}</b></span>` : ''}
+        ${imagesOf(t).length ? `<span class="t-notes t-comments" title="${imagesOf(t).length} image(s)">${IMAGE_ICON}<b>${imagesOf(t).length}</b></span>` : ''}
         ${showProj ? `<span class="t-proj">${esc(proj.name)}</span>` : ''}
         ${showCat ? `<span class="t-cat" style="--cc:${esc(cat.color)}">${esc(cat.name)}</span>` : ''}
         <span class="t-open">Open</span>
@@ -1312,6 +1321,7 @@
         ${pr.id ? `<span class="mini-pill" style="background:${pr.color}">${labelHtml(pr)}</span>` : ''}
         ${t.reminderAt && !t.reminded ? `<span title="Reminder ${esc(fmtReminder(t.reminderAt))}">${BELL_ICON}</span>` : ''}
         ${t.notes ? `<span>${NOTES_ICON}</span>` : ''}
+        ${imagesOf(t).length ? `<span title="${imagesOf(t).length} image(s)">${IMAGE_ICON}</span>` : ''}
         ${subsOf(t).length ? `<span class="card-subs" title="Subtasks">${CHECKLIST_ICON}${subsOf(t).filter(st => st.done).length}/${subsOf(t).length}</span>` : ''}
       </div>
       ${urlsIn(t.notes).length ? `<div class="card-links">${urlsIn(t.notes).slice(0, 3).map(u => `<a class="auto-link" href="${esc(/^www\./i.test(u) ? 'https://' + u : u.replace(/&amp;/g, '&'))}" target="_blank" rel="noopener noreferrer" draggable="false" title="${esc(u)}">${esc(u.replace(/^(https?:\/\/)?(www\.)?/i, ''))}</a>`).join('')}${urlsIn(t.notes).length > 3 ? `<span class="muted">+${urlsIn(t.notes).length - 3} more</span>` : ''}</div>` : ''}
@@ -2093,6 +2103,7 @@
     renderPickers();
     renderDrawerSubs();
     renderComments();
+    renderImages();
     syncReminderUI();
     $('#deleteTaskBtn').hidden = !t;
     $('#taskMeta').textContent = t
@@ -2173,6 +2184,127 @@
       if (text) mutateComments(t, list => list.map(x => x.id === cid ? { ...x, text, edited: true } : x));
     } else if (act === 'cancel') renderComments();
   });
+  /* ── Images ──
+     Bytes live in users/{uid}/images/{id} as a compressed JPEG data URL (Firestore docs cap at 1 MiB);
+     the task only lists [{ id, name }], so the task cache and delta sync stay small. They're
+     fetched when a task is opened, from the local Firestore cache when possible. */
+  const IMG_MAX_CHARS = 900e3;
+  const imgData = new Map();   // id → data URL (images never change once written)
+  async function loadImage(id) {
+    if (imgData.has(id)) return imgData.get(id);
+    const ref = imgCol().doc(id);
+    let snap = await ref.get({ source: 'cache' }).catch(() => null);
+    if (!snap || !snap.exists) snap = await ref.get();
+    if (!snap.exists) throw new Error('missing');
+    imgData.set(id, snap.data().data);
+    return snap.data().data;
+  }
+  async function compressImage(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      for (let side = 1600; side >= 400; side = Math.round(side * 0.75)) {
+        const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+        c.width = Math.max(1, Math.round(img.naturalWidth * k));
+        c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);   // JPEG has no transparency
+        g.drawImage(img, 0, 0, c.width, c.height);
+        for (const q of [0.82, 0.65]) {
+          const out = c.toDataURL('image/jpeg', q);
+          if (out.length <= IMG_MAX_CHARS) return out;
+        }
+      }
+      throw new Error('too large');
+    } finally { URL.revokeObjectURL(url); }
+  }
+  function renderImages() {
+    const t = editingTaskId && tasks.find(x => x.id === editingTaskId);
+    const list = imagesOf(t);
+    $('#imageAddRow').hidden = !t;
+    $('#imageHint').hidden = !!t;
+    $('#imageCount').textContent = list.length ? String(list.length) : '';
+    $('#imageList').innerHTML = list.map(im => `
+      <li class="image-item" data-img="${esc(im.id)}">
+        <button type="button" class="thumb" aria-label="View ${esc(im.name)}" title="${esc(im.name)}">…</button>
+        <button type="button" class="del" data-img-del aria-label="Delete ${esc(im.name)}">${X_ICON}</button>
+      </li>`).join('');
+    $$('#imageList [data-img]').forEach(li => {
+      const slot = $('.thumb', li);
+      loadImage(li.dataset.img).then(src => {
+        const el = new Image(); el.src = src; el.alt = '';
+        slot.replaceChildren(el);
+      }, () => { slot.textContent = 'Unavailable'; });
+    });
+  }
+  async function addImages(files) {
+    const id = editingTaskId;
+    if (!files.length || !id) return;
+    toast(files.length === 1 ? 'Adding image…' : `Adding ${files.length} images…`);
+    for (const file of files) {
+      let data;
+      try { data = await compressImage(file); }
+      catch (e) { console.error(e); toast(`Couldn't read ${file.name || 'that image'}. Try a JPEG or PNG.`, { duration: 5000 }); continue; }
+      const t = tasks.find(x => x.id === id);
+      if (!t || !user) return;   // task was deleted while compressing
+      const ref = imgCol().doc(), meta = { id: ref.id, name: file.name || 'image' };
+      imgData.set(ref.id, data);
+      t.images = [...imagesOf(t), meta];
+      if (editingTaskId === id) renderImages();
+      renderBody();
+      // Not awaited: while offline the commit only resolves after reconnecting
+      const batch = db.batch();
+      batch.set(ref, { taskId: id, name: meta.name, data, createdAt: Date.now() });
+      batch.update(taskCol().doc(id), { images: FV.arrayUnion(meta), updatedAt: Date.now() });
+      batch.commit().catch(err => {
+        const cur = tasks.find(x => x.id === id);
+        if (cur) cur.images = imagesOf(cur).filter(x => x.id !== meta.id);
+        if (editingTaskId === id) renderImages();
+        renderBody(); fail(err);
+      });
+    }
+  }
+  function removeImage(t, meta) {
+    t.images = imagesOf(t).filter(x => x.id !== meta.id);
+    renderImages(); renderBody();
+    const batch = db.batch();
+    batch.delete(imgCol().doc(meta.id));
+    batch.update(taskCol().doc(t.id), { images: FV.arrayRemove(meta), updatedAt: Date.now() });
+    batch.commit().catch(err => {
+      const cur = tasks.find(x => x.id === t.id);
+      if (cur && !imagesOf(cur).some(x => x.id === meta.id)) cur.images = [...imagesOf(cur), meta];
+      if (editingTaskId === t.id) renderImages();
+      renderBody(); fail(err);
+    });
+  }
+  $('#imageAddBtn').addEventListener('click', () => $('#imageInput').click());
+  $('#imageInput').addEventListener('change', e => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    addImages(files);
+  });
+  document.addEventListener('paste', e => {
+    if (!$('#drawer').classList.contains('open') || !editingTaskId) return;
+    const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+    if (!files.length) return;
+    e.preventDefault();
+    addImages(files);
+  });
+  $('#imageList').addEventListener('click', e => {
+    const li = e.target.closest('[data-img]'); if (!li) return;
+    const t = tasks.find(x => x.id === editingTaskId);
+    const meta = imagesOf(t).find(x => x.id === li.dataset.img); if (!meta) return;
+    if (e.target.closest('[data-img-del]')) {
+      if (confirm('Delete this image?')) removeImage(t, meta);
+    } else if (imgData.has(meta.id)) {
+      $('#lightboxImg').src = imgData.get(meta.id);
+      $('#lightboxImg').alt = meta.name;
+      $('#lightbox').showModal();
+    }
+  });
+  $('#lightbox').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
   function closeDrawer(skipSave) {
     if (skipSave !== true) flushSave();
     clearTimeout(saveTimer);
@@ -2375,6 +2507,7 @@
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
+      if ($('#lightbox').open) return;
       if (!$('#popMenu').hidden) closeMenu();
       else if ($('#drawer').classList.contains('open')) closeDrawer();
     }
@@ -2490,7 +2623,8 @@
     $('#projectModal').close();
     setView({ kind: 'smart', id: 'dashboard' });
     // Firestore batches cap at 500 writes
-    const refs = [projCol().doc(p.id), ...owned.map(t => taskCol().doc(t.id))];
+    const refs = [projCol().doc(p.id), ...owned.map(t => taskCol().doc(t.id)),
+      ...owned.flatMap(t => imagesOf(t).map(im => imgCol().doc(im.id)))];
     childrenOf(p.id).forEach(c => { c.parentId = p.parentId || null; projCol().doc(c.id).update({ parentId: p.parentId || null }).catch(fail); });   // sub-projects move up a level
     dropTasksLocal(owned.map(t => t.id));
     try {
