@@ -2492,6 +2492,20 @@
     if (!$('#fTitle').value.trim()) { $('#fTitle').focus(); return; }
     closeDrawer();
   });
+  /* Enter = Done while setting a task's options. Text areas keep Enter for new lines (Ctrl/⌘+Enter
+     is Done in notes), and subtask inputs, links and other buttons keep their own Enter. */
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || e.repeat || e.shiftKey || e.altKey) return;
+    if (!$('#drawer').classList.contains('open') || !$('#popMenu').hidden || document.querySelector('dialog[open]')) return;
+    const el = e.target, mod = e.ctrlKey || e.metaKey;
+    const option = el === document.body || el === $('#drawer') ||
+      el.matches('#fTitle, #fProject, #fCategory, #fReminder, #fReminderAt, #fDue, #fDueTime, #fDueToday') ||
+      el.closest('#fStatus, #fPriority');
+    if (!(mod ? el.id === 'fNotes' : option)) return;
+    e.preventDefault();
+    if (el.id === 'fDueToday') el.click();
+    $('#taskForm').requestSubmit();
+  });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       if ($('#lightbox').open) return;
