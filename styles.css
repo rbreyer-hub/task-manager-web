@@ -273,7 +273,7 @@ input[type=checkbox]:checked::after { transform: rotate(45deg) scale(1); }
 .group-count { color: var(--muted); font-size: 13px; }
 .group.collapsed .table { display: none; }
 
-.table-scroll { overflow-x: auto; }
+.table-scroll { overflow-x: auto; overflow-y: hidden; }   /* overflow-y must not compute to auto, or touch scrolling gets trapped here */
 .table { min-width: 860px; border-radius: var(--radius) 0 0 var(--radius); overflow: hidden; }
 .trow {
   display: grid;

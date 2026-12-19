@@ -948,9 +948,20 @@
     : 'table:' + el.closest('.group')?.dataset.group;
   const scrollBoxes = body => $$('.board, .column-body, .table-scroll', body);
   let drawnView = '';
+  /* A redraw (sync, resume) must not land while a finger is on the screen, or mid-swipe it makes the
+     page jump or lose its scrolling. It waits for the finger to lift. */
+  let touching = false, renderWaiting = false;
+  const touchState = e => {
+    const was = touching;
+    touching = e.touches.length > 0;
+    if (was && !touching && renderWaiting) setTimeout(() => { if (!touching && renderWaiting) renderBody(); }, 250);
+  };
+  ['touchstart', 'touchend', 'touchcancel'].forEach(n => document.addEventListener(n, touchState, { passive: true }));
   function renderBody() {
     if (rowDrag) { rowDrag.pendingRender = true; return; }
     if (colDrag) { colDrag.pendingRender = true; return; }
+    if (touching) { renderWaiting = true; return; }
+    renderWaiting = false;
     const body = $('#mainBody');
     const a = document.activeElement;
     const attr = a && body.contains(a) && ADD_ATTRS.find(n => a.hasAttribute(n));
@@ -959,10 +970,12 @@
     const view = `${prefs.view.kind}:${prefs.view.id}:${currentMode()}`;
     const same = view === drawnView, pageY = window.scrollY;
     const spots = new Map(same ? scrollBoxes(body).map(el => [scrollKey(el), [el.scrollLeft, el.scrollTop]]) : []);
+    if (same) body.style.minHeight = body.offsetHeight + 'px';   // keep the page as tall while it's rebuilt, so the browser doesn't clamp the scroll position
     renderBodyInner(body);
     drawnView = view;
     scrollBoxes(body).forEach(el => { const at = spots.get(scrollKey(el)); if (at) [el.scrollLeft, el.scrollTop] = at; });
     if (same && window.scrollY !== pageY) window.scrollTo(window.scrollX, pageY);
+    body.style.minHeight = '';
     if (handleOf) $(`.trow.task[data-id="${handleOf}"] [data-drag]`, body)?.focus({ preventScroll: true });
     if (keep) {
       const el = $(keep.sel, body);
@@ -1096,7 +1109,6 @@
           <div class="c-title">Task</div>
           <div>Status</div><div>Priority</div><div>Due date</div><div>Reminder</div><div></div>
         </div>
-        ${g.tasks.map(t => renderRow(t, g)).join('')}
         ${g.canAdd ? `
         <div class="trow add-row">
           <div class="bar" style="background:${esc(g.color)};opacity:.5"></div>
@@ -1104,6 +1116,7 @@
           <div class="c-title"><input data-add-project="${g.projectId ?? ''}"${g.categoryId !== undefined ? ` data-add-cat="${esc(g.categoryId)}"` : ''} placeholder="+ Add task" maxlength="200"></div>
           <div></div><div></div><div></div><div></div><div></div>
         </div>` : ''}
+        ${g.tasks.map(t => renderRow(t, g)).join('')}
       </div></div>
     </section>`;
   }
@@ -1847,6 +1860,14 @@
     toast(`Moved to ${dest.name}`, { action: 'Undo', onAction: () => { Object.assign(t, before); updateTask(t.id, before); render(); } });
   }
 
+  /* Where to draw the drop line for "end of the group": under the last task (or last open task) and its subtasks */
+  function endMark(groupEl, openOnly) {
+    const rows = $$('.trow.task:not(.dragging)', groupEl).filter(r => !openOnly || !r.classList.contains('done'));
+    const last = rows[rows.length - 1];
+    if (!last) return { mark: $('.add-row', groupEl), side: 'into' };
+    const subs = $$(`.trow.sub[data-id="${last.dataset.id}"]`, groupEl);
+    return { mark: subs[subs.length - 1] || last, side: 'after' };
+  }
   function findDrop(x, y) {
     const el = document.elementFromPoint(x, y);
     const groupEl = el?.closest('.group.reorderable');
@@ -1855,9 +1876,10 @@
     if (!row) {
       // Over the group header or the summary row: top or end of the group
       const head = el.closest('.group-head, .thead');
-      return { groupEl, index: head ? 0 : groupTaskIds(groupEl, rowDrag.id).length, mark: head ? $('.trow.task:not(.dragging)', groupEl) : $('.add-row', groupEl), side: head ? 'before' : 'into' };
+      return head ? { groupEl, index: 0, mark: $('.add-row', groupEl) || $('.trow.task:not(.dragging)', groupEl), side: $('.add-row', groupEl) ? 'into' : 'before' }
+        : { groupEl, index: groupTaskIds(groupEl, rowDrag.id).length, ...endMark(groupEl, false) };
     }
-    if (row.classList.contains('add-row')) return { groupEl, index: groupTaskIds(groupEl, rowDrag.id).length, mark: row, side: 'into' };
+    if (row.classList.contains('add-row')) return { groupEl, index: 0, mark: row, side: 'into' };
     // A subtask row counts as the bottom half of its parent task
     let after = true;
     if (row.classList.contains('task')) {
@@ -1874,7 +1896,7 @@
     const i = ids.indexOf(taskId);
     if (i < 0) return null;
     const task = tasks.find(x => x.id === taskId);
-    if (task && isDone(task)) return { groupEl, index: ids.filter(id => !isDone(tasks.find(x => x.id === id))).length, mark: $('.add-row', groupEl), side: 'into' };
+    if (task && isDone(task)) return { groupEl, index: ids.filter(id => !isDone(tasks.find(x => x.id === id))).length, ...endMark(groupEl, true) };
     return { groupEl, index: after ? i + 1 : i, mark: row, side: after ? 'after' : 'before' };
   }
 
