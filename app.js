@@ -1289,6 +1289,7 @@
         <h3>${d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</h3>
         <div class="day-count">${list.length ? `${list.filter(t => !isDone(t)).length} open · ${list.filter(isDone).length} done` : 'Nothing due'}</div>
       </div>
+      <input class="day-add" data-add-date="${calSelected}" placeholder="+ Add task on this day" maxlength="200">
       <ul class="day-list">
         ${list.map(t => {
           const st = statusOf(t.status), p = projectOf(t.projectId), subs = subsOf(t);
@@ -1308,7 +1309,6 @@
           </li>`;
         }).join('')}
       </ul>
-      <input class="day-add" data-add-date="${calSelected}" placeholder="+ Add task on this day" maxlength="200">
     </aside>`;
   }
   function shiftMonth(n) {
